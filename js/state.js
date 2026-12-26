@@ -66,6 +66,8 @@ window.state = {
   tempExt: 4.0,
   tempInt: 19.5,
   heatType: 'pac',        // 'off' | 'elec' | 'pac' | 'gas' | 'pellet'
+  heatAuxType: 'none',    // 'none' | 'elec' | 'pac' | 'gas' | 'pellet' (Appoint / Relève)
+  heatAuxMode: 'cold',    // 'cold' (< 2°C) | 'tempo_red' (Tempo Rouge / HP) | 'hybrid' (50/50 + Renfort)
   acOn: true,
   heatingActive: false,
   coolingActive: false,
@@ -176,6 +178,10 @@ window.state = {
     copTxt: '—',
     heatW: 0,
     heatThW: 0,
+    heatGasW: 0,
+    heatPelletKgHr: 0,
+    heatActiveSource: 'none', // 'none' | 'main' | 'aux' | 'both'
+    heatActiveTypes: [],      // Types actifs à l'instant t (ex: ['pac', 'pellet'])
     acW: 0,
     ecsW: 0,
     spaW: 0,
@@ -229,6 +235,8 @@ window.applyScenario = function (id) {
   s.batGridChargeHC = false;
   s.tempoColor = 'blue';
   s.tariff = 'base';
+  s.heatAuxType = 'none';
+  s.heatAuxMode = 'cold';
 
   if (id === 'init_2026') {
     s.city = 'pont_audemer'; s.dateStr = '2026-01-01'; s.minutes = 0; s.clouds = 45;
@@ -243,6 +251,17 @@ window.applyScenario = function (id) {
     s.dpe = 'B'; s.heatType = 'pac'; s.ecsType = 'thermo'; s.ecsPilot = 'hc';
     s.panels = 8; s.batteries = 1; s.batSoc = 85;
     s.hobRings = 2; s.tv = true; s.led = true;
+  } else if (id === 'hybrid_tempo') {
+    s.city = 'pont_audemer'; s.dateStr = '2026-01-20'; s.minutes = 1140; s.clouds = 75;
+    s.tariff = 'tempo'; s.tempoColor = 'red';
+    s.dpe = 'C'; s.heatType = 'pac'; s.heatAuxType = 'pellet'; s.heatAuxMode = 'tempo_red';
+    s.ecsType = 'thermo'; s.ecsPilot = 'hc'; s.tempInt = 18.8; s.tempTarget = 20;
+    s.panels = 6; s.batteries = 0; s.tv = true; s.led = true;
+  } else if (id === 'hybrid_pac_gas') {
+    s.city = 'jemappes'; s.dateStr = '2026-01-18'; s.minutes = 420; s.clouds = 80;
+    s.dpe = 'D'; s.heatType = 'pac'; s.heatAuxType = 'gas'; s.heatAuxMode = 'cold';
+    s.autoTemp = false; s.tempExt = -2.0; s.tempInt = 18.5; s.tempTarget = 20;
+    s.ecsType = 'thermo'; s.panels = 4; s.batteries = 0;
   } else if (id === 'shedder_6kva') {
     s.city = 'pont_audemer'; s.dateStr = '2026-11-18'; s.minutes = 1170; s.clouds = 65;
     s.linkyKva = 6; s.shedderOn = true; s.batteries = 0; s.panels = 4;
