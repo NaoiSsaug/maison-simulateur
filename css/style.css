@@ -836,3 +836,23 @@ border-color: var(--amber);
 color: #fde68a;
 font-weight: 700;
 }
+/* ... existing code ... */
+.anim-flame {
+transform-origin: center bottom;
+animation: flameFlicker 0.55s ease-in-out infinite;
+}
+​.shutter-anim {
+transition: height 0.45s ease-in-out, opacity 0.3s ease;
+}
+​.eco-pill {
+display: inline-block;
+padding: 1px 6px;
+border-radius: 5px;
+font-size: 10px;
+font-weight: 800;
+background: rgba(16, 185, 129, 0.18);
+border: 1px solid rgba(16, 185, 129, 0.45);
+color: #6ee7b7;
+}
+​/* ---------- Mini-graphique escamotable SOUS la maison ---------- /
+/ ... existing code ... */
