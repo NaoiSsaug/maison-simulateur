@@ -205,35 +205,35 @@ window.renderHouseSvg = function () {
       const active = i <= s.hobRings && hobW > 0;
       setAttr(`hob-r${i}`, 'stroke', active ? '#ef4444' : '#475569');
       setAttr(`hob-r${i}`, 'fill', active ? 'rgba(239,68,68,0.35)' : 'none');
-    }
-
-    const ovenW = (L.brkW && L.brkW.b_oven) || 0;
-    setAttr('n-oven-box', 'stroke', ovenW > 0 ? '#f97316' : '#334155');
-    setElText('n-oven-st', ovenW > 0 ? 'Chauffe' : 'Éteint');
-    setElText('n-oven-w', `${ovenW} W`);
-
-    setAttr('n-fridge-box', 'stroke', L.fridgeW > 20 ? '#38bdf8' : '#334155');
-    setElText('n-fridge-w', `${L.fridgeW} W`);
-
-    const dwW = (L.brkW && L.brkW.b_dw) || 0;
-    setAttr('n-dw-box', 'stroke', dwW > 0 ? '#38bdf8' : '#334155');
-    setElText('n-dw-w', `${dwW} W`);
-
-    const ketW = s.kettle && window.isEnergized() && window.brkOk('b_kitch') ? 2200 : 0;
-    setAttr('n-kettle-box', 'stroke', ketW > 0 ? '#f59e0b' : '#334155');
-    setElText('n-kettle-w', `${ketW} W`);
-
-    // Chauffage & Clim
+    // Chauffage (mono ou multi-sources avec flammes Gaz/Granulés dynamiques) & Clim
     const hOn = L.heatW > 0 || L.heatThW > 0;
+    const actTypes = L.heatActiveTypes || [];
+    const gasFire = hOn && (actTypes.includes('gas') || L.heatGasW > 0);
+    const pelFire = hOn && (actTypes.includes('pellet') || L.heatPelletKgHr > 0);
+    const onlyGas = gasFire && !pelFire && actTypes.length === 1;
+
     setAttr('plume-heat', 'opacity', hOn ? '1' : '0');
-    setAttr('heat-body', 'fill', hOn ? (s.heatType === 'gas' ? '#1d4ed8' : '#ea580c') : '#334155');
-    setAttr('heat-body', 'stroke', hOn ? (s.heatType === 'gas' ? '#60a5fa' : '#fdba74') : '#64748b');
-    setAttr('heat-flames', 'opacity', (hOn && s.heatType === 'pellet') ? '1' : '0');
-    setAttr('heat-gas-flame', 'opacity', (hOn && s.heatType === 'gas') ? '1' : '0');
+    setAttr('heat-body', 'fill', hOn ? (onlyGas ? '#1d4ed8' : '#ea580c') : '#334155');
+    setAttr('heat-body', 'stroke', hOn ? (onlyGas ? '#60a5fa' : '#fdba74') : '#64748b');
+    setAttr('heat-flames', 'opacity', pelFire ? '1' : '0');
+    setAttr('heat-gas-flame', 'opacity', gasFire ? '1' : '0');
+
     const heatLblMap = { off: '🔥 Chauff.', elec: '⚡ Radia.', pac: '♻ PAC', gas: '🔵 Gaz', pellet: '🪵 Poêle' };
-    setElText('n-heat-lbl', heatLblMap[s.heatType] || '🔥 Chauff.');
-    setAttr('n-heat-box', 'stroke', hOn ? (s.heatType === 'gas' ? '#38bdf8' : '#fb923c') : '#334155');
-    setElText('n-heat-w', (s.heatType === 'gas' && L.heatThW > 0) ? `${L.heatW}W+Gaz` : `${L.heatW} W`);
+    let hLbl = heatLblMap[s.heatType] || '🔥 Chauff.';
+    if (hOn && L.heatActiveSource === 'both') {
+      hLbl = '🔥 Bi-énerg.';
+    } else if (hOn && L.heatActiveSource === 'aux' && s.heatAuxType !== 'none') {
+      hLbl = `${heatLblMap[s.heatAuxType] || '🔥'} (Rel.)`;
+    } else if (!hOn && s.heatAuxType !== 'none' && s.heatAuxType !== s.heatType) {
+      hLbl = `${heatLblMap[s.heatType] || '🔥'}+`;
+    }
+    setElText('n-heat-lbl', hLbl);
+    setAttr('n-heat-box', 'stroke', hOn ? (onlyGas ? '#38bdf8' : '#fb923c') : '#334155');
+    let heatWTxt = `${L.heatW} W`;
+    if (gasFire && pelFire) heatWTxt = `${L.heatW}W+G/P`;
+    else if (gasFire) heatWTxt = `${L.heatW}W+Gaz`;
+    else if (pelFire) heatWTxt = `${L.heatW}W+Bois`;
+    setElText('n-heat-w', heatWTxt);
 
     setAttr('n-ac-box', 'stroke', L.acW > 0 ? '#38bdf8' : '#334155');
     setAttr('plume-ac', 'opacity', L.acW > 0 ? '1' : '0');
@@ -587,6 +587,9 @@ window.renderSidebar = function () {
     bDynW.className = `btn ${s.dynamicWeather ? 'btn-cyan' : ''}`;
   }
   setElVal('sel-heat', s.heatType);
+  setElVal('sel-heat-aux', s.heatAuxType);
+  setElVal('sel-heat-aux-mode', s.heatAuxMode);
+  document.getElementById('row-heat-aux-mode')?.classList.toggle('hidden', s.heatAuxType === 'none' || s.heatAuxType === s.heatType);
   setElVal('sel-dpe-rule', s.dpeRule);
 
   setElText('tel-env', `${L.envW >= 0 ? '−' : '+'}${Math.abs(L.envW)} W`);
@@ -702,9 +705,15 @@ window.renderSidebar = function () {
 
   const fuelBox = document.getElementById('box-b-fuel');
   if (fuelBox) {
-    if ((d.gasKwh || 0) > 0.05 || (d.pelletKg || 0) > 0.05) {
+    const hasGas = (d.gasKwh || 0) > 0.05;
+    const hasPel = (d.pelletKg || 0) > 0.05;
+    if (hasGas || hasPel) {
       fuelBox.style.display = 'block';
-      if ((d.gasKwh || 0) >= (d.pelletKg || 0)) {
+      if (hasGas && hasPel) {
+        const sacs = d.pelletKg / 15;
+        setElText('b-fuel-lbl', '🔵 Gaz + 🪵 Granulés (Bi-énergie)');
+        setElText('b-fuel-val', `Gaz ${d.gasKwh.toFixed(dec)} kWh (${brk.gasCost.toFixed(dFmt)}€) · Bois ${d.pelletKg.toFixed(dec)} kg / ${sacs.toFixed(1)} sacs (${brk.pelletCost.toFixed(dFmt)}€)`);
+      } else if (hasGas) {
         setElText('b-fuel-lbl', '🔵 Consommation Gaz');
         setElText('b-fuel-val', `${d.gasKwh.toFixed(dec)} kWh (${brk.gasCost.toFixed(dFmt)} €)`);
       } else {
