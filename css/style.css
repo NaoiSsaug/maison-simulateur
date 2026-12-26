@@ -1,272 +1,838 @@
 /* ==========================================================================
-   HéliHome V6.1 — Maison-Simulateur
-   État global de la simulation, tableau NF C 15-100 et scénarios prédéfinis
-   ========================================================================== */
+HéliHome V6.1 — Maison-Simulateur
+Feuille de style principale (Thème sombre énergétique & responsive)
+========================================================================== */
 
-window.state = {
-  // Navigation & vues
-  view: 'house',          // 'house' | 'panel' | 'chart'
-  activeTab: 'apps',      // 'apps' | 'therm' | 'energy'
-  chartMode: '24h',       // '24h' | 'year'
-  bilanPeriod: 'day',     // 'day' | 'month' | 'year'
-  bilanMode: 'proj',      // 'proj' | 'sim'
-  miniChartOpen: true,
+:root {
+--bg-main: #0b1120;
+--bg-panel: #111827;
+--bg-card: #162032;
+--bg-input: #0f172a;
+--border: #243247;
+--border-hi: #38bdf8;
 
-  // Temps, localisation & météo (départ au 1er janvier 2026 à 00h00, vitesse x60)
-  city: 'pont_audemer',
-  dateStr: '2026-01-01',
-  minutes: 0,
-  playing: false,
-  speed: 60,
-  clouds: 45,
+--text: #f1f5f9;
+--text-muted: #94a3b8;
 
-  // Simulation de vie normale d'une famille
-  familyMode: false,
-  adults: 2,
-  children: 2,
-  familyActivity: 'Désactivée (contrôle manuel)',
-  lastFamShowerSlot: -1,
+/* Codes couleurs des flux électriques /
+--cyan: #38bdf8;       / Solaire direct /
+--green: #10b981;      / Charge batterie / Succès /
+--purple: #a855f7;     / Décharge batterie /
+--lime: #a3e635;       / Export surplus Linky /
+--amber: #f59e0b;      / Import payant réseau /
+--red: #ef4444;        / Surcharge / Danger */
 
-  // Matériel solaire, batterie & Smart Grid (défauts: 4 PV, 0 batterie, 6 kVA)
-  panels: 4,
-  roofOrient: 'south',    // 'south' | 'ew' | 'flat'
-  batteries: 0,
-  batSoc: 50,
-  linkyKva: 6,
-  tariff: 'base',         // 'base' | 'hphc' | 'tempo'
-  tempoColor: 'blue',     // 'blue' | 'white' | 'red'
-  batGridChargeHC: false, // Arbitrage batterie Enphase en Heures Creuses (22h-06h)
-  shedderOn: false,       // Module Délesteur automatique (seuil 88% Linky)
-  shedActiveList: [],
-  v2hOn: false,           // Voiture bidirectionnelle V2H (60 kWh, réserve 20%)
-  evSoc: 70,
-  offGrid: false,
+--radius: 12px;
+--radius-sm: 8px;
+--font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+--font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
 
-  // Tarifs combustibles & coûts d'investissement (ROI)
-  sellPrice: 0.04,
-  gasPrice: 0.11,
-  pelletPrice: 0.40,
-  pvUnitCost: 500,
-  batUnitCost: 3500,
+{
+box-sizing: border-box;
+margin: 0;
+padding: 0;
+}
 
-  // Bâti, Thermique & DPE (défaut: 100 m², Isolation B)
-  dpe: 'B',
-  dpeRule: '2026',        // '2026' (x1.9) | '2027' (x1.7)
-  houseType: 'plain',     // 'plain' | 'etage'
-  surface: 100,
-  windowOpen: false,
-  tempTarget: 20,
-  autoTemp: true,
-  tempExt: 4.0,
-  tempInt: 19.5,
-  heatType: 'pac',        // 'off' | 'elec' | 'pac' | 'gas' | 'pellet'
-  acOn: true,
-  heatingActive: false,
-  coolingActive: false,
-  pelletKg: 0,
-  gasKwhLive: 0,
+body {
+font-family: var(--font-sans);
+background: radial-gradient(circle at 20% 0%, #132038 0%, var(--bg-main) 55%);
+color: var(--text);
+min-height: 100vh;
+line-height: 1.4;
+overflow-x: hidden;
+}
 
-  // Ballon ECS 200L (consigne 10°C à 90°C)
-  ecsType: 'elec',        // 'elec' | 'thermo' | 'gas' | 'solar'
-  ecsPilot: 'manual',     // 'manual' | 'hc' | 'router'
-  ecsTarget: 55,
-  ecsTemp: 55.0,
-  ecsHeating: false,
+.mono { font-family: var(--font-mono); }
+.hidden { display: none !important; }
 
-  // Jacuzzi / Spa (consigne fixe 38°C, désactivé par défaut)
-  jacuzzi: false,
-  spaTemp: 38.0,
-  spaHeating: false,
+/* ---------- Barre supérieure (Navigation + Temps + Météo) ---------- */
+.topbar {
+background: rgba(15, 23, 42, 0.92);
+backdrop-filter: blur(10px);
+border-bottom: 1px solid var(--border);
+position: sticky;
+top: 0;
+z-index: 40;
+padding: 10px 14px;
+display: flex;
+flex-direction: column;
+gap: 8px;
+}
 
-  // Appareils domestiques (VE, Piscine, Jacuzzi OFF par défaut)
-  hobRings: 0,
-  oven: false,
-  dishwasher: false,
-  kettle: false,
-  washer: false,
-  dryer: false,
-  evMode: 'off',          // 'off' | '3700' | '7400'
-  evPilot: 'manual',      // 'manual' | 'hc' | 'router'
-  pool: false,
-  fridge: true,
-  boxWifi: true,
-  vmc: true,
-  tv: false,
-  pc: false,
-  led: false,
+.topbar-row {
+display: flex;
+flex-wrap: wrap;
+align-items: center;
+justify-content: space-between;
+gap: 10px;
+}
 
-  // Tableau électrique NF C 15-100 & Pic de redémarrage à froid (Cold Load Pickup)
-  agcpOn: true,
-  linkyTripped: false,
-  backupTripped: false,
-  lastTripReason: '',
-  overloadSec: 0,
-  inrushSec: 0,
+.brand {
+display: flex;
+align-items: center;
+gap: 10px;
+}
 
-  rcds: {
-    1: { name: 'Type A 63A — Spécialisés',     on: true, tripped: false },
-    2: { name: 'Type AC 63A — Thermique & Ext.', on: true, tripped: false },
-    3: { name: 'Type AC 40A — Cuisine & Vie',  on: true, tripped: false }
-  },
+.brand-logo {
+width: 36px;
+height: 36px;
+border-radius: 10px;
+background: linear-gradient(135deg, #0ea5e9, #2563eb);
+display: flex;
+align-items: center;
+justify-content: center;
+font-size: 19px;
+box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);
+flex-shrink: 0;
+}
 
-  breakers: {
-    b_solar: { row: 0, lbl: 'C20', rating: 20, name: 'Solaire PV',      on: true, tripped: false },
-    b_bat:   { row: 0, lbl: 'C25', rating: 25, name: 'Batteries IQ',    on: true, tripped: false },
-    b_hob:   { row: 1, lbl: 'C32', rating: 32, name: 'Plaques Ind.',    on: true, tripped: false },
-    b_wash:  { row: 1, lbl: 'C20', rating: 20, name: 'Lave-linge',      on: true, tripped: false },
-    b_ev:    { row: 1, lbl: 'C32', rating: 32, name: 'Borne VE',        on: true, tripped: false },
-    b_heat:  { row: 2, lbl: 'C20', rating: 20, name: 'Chauffage',       on: true, tripped: false },
-    b_ac:    { row: 2, lbl: 'C16', rating: 16, name: 'Climatisation',   on: true, tripped: false },
-    b_ecs:   { row: 2, lbl: 'C20', rating: 20, name: 'Chauffe-eau',     on: true, tripped: false },
-    b_spa:   { row: 2, lbl: 'C20', rating: 20, name: 'Jacuzzi 38°C',    on: true, tripped: false },
-    b_pool:  { row: 2, lbl: 'C16', rating: 16, name: 'Piscine',         on: true, tripped: false },
-    b_oven:  { row: 3, lbl: 'C20', rating: 20, name: 'Four',            on: true, tripped: false },
-    b_dw:    { row: 3, lbl: 'C20', rating: 20, name: 'Lave-vaisselle',  on: true, tripped: false },
-    b_dry:   { row: 3, lbl: 'C20', rating: 20, name: 'Sèche-linge',     on: true, tripped: false },
-    b_kitch: { row: 3, lbl: 'C16', rating: 16, name: 'Prises Cuisine',  on: true, tripped: false },
-    b_multi: { row: 3, lbl: 'C16', rating: 16, name: 'Box / TV / PC',   on: true, tripped: false },
-    b_light: { row: 3, lbl: 'C10', rating: 10, name: 'Éclair. & VMC',   on: true, tripped: false }
-  },
+.brand-title {
+font-size: 15.5px;
+font-weight: 800;
+letter-spacing: -0.01em;
+}
 
-  // Cumuls simulés en direct (Jour / Mois / Année)
-  simDays: 0,
-  daily:   { solarKwh: 0, loadKwh: 0, importKwh: 0, exportKwh: 0, gasKwh: 0, pelletKg: 0, elecCost: 0 },
-  monthly: { solarKwh: 0, loadKwh: 0, importKwh: 0, exportKwh: 0, gasKwh: 0, pelletKg: 0, elecCost: 0, days: 1 },
-  yearly:  { solarKwh: 0, loadKwh: 0, importKwh: 0, exportKwh: 0, gasKwh: 0, pelletKg: 0, elecCost: 0, days: 1 },
+.brand-sub {
+font-size: 11px;
+color: var(--text-muted);
+}
 
-  // Cache de projection annuelle 12 mois + DPE + ROI
-  projCacheKey: '',
-  annualProj: {
-    months: [],
-    yearTot: {
-      solarKwh: 0, loadKwh: 0, importKwh: 0, exportKwh: 0,
-      gasKwh: 0, pelletKg: 0, elecCost: 0,
-      dpeElecImpKwh: 0, dpeGasKwh: 0, dpePelletKwh: 0
-    },
-    baselineNetYr: 0,
-    dpeRes: { letter: 'B', epLetter: 'B', gesLetter: 'A', limiting: 'Énergie Primaire', epPerM2: 0, gesPerM2: 0 }
-  },
+/* Onglets de vue principaux */
+.view-tabs {
+display: flex;
+flex-wrap: wrap;
+gap: 6px;
+}
 
-  // Séries 24h & survol graphique
-  series24h: [],
-  series24hTot: { solarKwh: 0, loadKwh: 0, importKwh: 0, exportKwh: 0, gasKwh: 0, pelletKg: 0, elecCost: 0 },
-  hoverIdx: -1,
+.vtab {
+background: var(--bg-card);
+border: 1px solid var(--border);
+color: var(--text-muted);
+border-radius: 9px;
+padding: 6px 11px;
+font-size: 12px;
+font-weight: 700;
+cursor: pointer;
+transition: all 0.15s ease;
+}
 
-  // Mesures instantanées mises à jour par physics.js
-  live: {
-    sunAlt: 0,
-    solarW: 0,
-    loadW: 0,
-    batW: 0,
-    gridW: 0,
-    v2hW: 0,
-    batGridChgW: 0,
-    shedList: [],
-    envW: 0,
-    winW: 0,
-    solGainW: 0,
-    copTxt: '—',
-    heatW: 0,
-    heatThW: 0,
-    acW: 0,
-    ecsW: 0,
-    spaW: 0,
-    fridgeW: 0,
-    brkW: {}
-  }
-};
+.vtab:hover {
+border-color: #475569;
+color: var(--text);
+}
 
-/**
- * Réinitialise les protections puis charge un scénario prédéfini.
- */
-window.applyScenario = function (id) {
-  const s = window.state;
+.vtab.active {
+background: rgba(56, 189, 248, 0.16);
+border-color: var(--cyan);
+color: #e0f2fe;
+box-shadow: 0 0 12px rgba(56, 189, 248, 0.18);
+}
 
-  // Remise à zéro propre des défauts et charges ponctuelles
-  s.linkyTripped = false;
-  s.backupTripped = false;
-  s.agcpOn = true;
-  s.overloadSec = 0;
-  s.inrushSec = 0;
-  s.lastTripReason = '';
-  Object.values(s.rcds).forEach(r => { r.on = true; r.tripped = false; });
-  Object.values(s.breakers).forEach(b => { b.on = true; b.tripped = false; });
+/* Contrôles temporels & localisation */
+.ctrl-bar {
+display: flex;
+flex-wrap: wrap;
+align-items: center;
+gap: 7px;
+}
 
-  s.familyMode = false;
-  s.windowOpen = false;
-  s.offGrid = false;
-  s.autoTemp = true;
-  s.hobRings = 0;
-  s.oven = false;
-  s.dishwasher = false;
-  s.kettle = false;
-  s.washer = false;
-  s.dryer = false;
-  s.evMode = 'off';
-  s.pool = false;
-  s.jacuzzi = false;
-  s.tv = false;
-  s.pc = false;
-  s.led = false;
-  s.ecsPilot = 'manual';
-  s.evPilot = 'manual';
-  s.shedderOn = false;
-  s.v2hOn = false;
-  s.batGridChargeHC = false;
-  s.tempoColor = 'blue';
-  s.tariff = 'base';
+.ctrl-box {
+display: inline-flex;
+align-items: center;
+gap: 6px;
+background: var(--bg-card);
+border: 1px solid var(--border);
+border-radius: 9px;
+padding: 4px 8px;
+}
 
-  if (id === 'init_2026') {
-    s.city = 'pont_audemer'; s.dateStr = '2026-01-01'; s.minutes = 0; s.clouds = 45;
-    s.dpe = 'B'; s.surface = 100; s.houseType = 'plain';
-    s.heatType = 'pac'; s.ecsType = 'elec'; s.acOn = true;
-    s.tempInt = 19.5; s.tempTarget = 20; s.ecsTemp = 55; s.ecsTarget = 55;
-    s.panels = 4; s.batteries = 0; s.batSoc = 50; s.linkyKva = 6; s.speed = 60;
-  } else if (id === 'tempo_red') {
-    s.city = 'pont_audemer'; s.dateStr = '2026-01-20'; s.minutes = 1140; s.clouds = 70;
-    s.tariff = 'tempo'; s.tempoColor = 'red'; s.batGridChargeHC = true;
-    s.v2hOn = true; s.evSoc = 75;
-    s.dpe = 'B'; s.heatType = 'pac'; s.ecsType = 'thermo'; s.ecsPilot = 'hc';
-    s.panels = 8; s.batteries = 1; s.batSoc = 85;
-    s.hobRings = 2; s.tv = true; s.led = true;
-  } else if (id === 'shedder_6kva') {
-    s.city = 'pont_audemer'; s.dateStr = '2026-11-18'; s.minutes = 1170; s.clouds = 65;
-    s.linkyKva = 6; s.shedderOn = true; s.batteries = 0; s.panels = 4;
-    s.hobRings = 3; s.evMode = '3700'; s.ecsTemp = 45; s.ecsHeating = true;
-    s.tv = true; s.led = true;
-  } else if (id === 'summer_opt') {
-    s.city = 'pont_audemer'; s.dateStr = '2026-06-21'; s.minutes = 780; s.clouds = 10;
-    s.dpe = 'B'; s.surface = 100; s.heatType = 'pac'; s.ecsType = 'thermo'; s.ecsPilot = 'router';
-    s.acOn = true; s.panels = 8; s.batteries = 1; s.batSoc = 50; s.linkyKva = 6;
-  } else if (id === 'family_life') {
-    s.city = 'pont_audemer'; s.dateStr = '2026-05-15'; s.minutes = 420; s.clouds = 25;
-    s.familyMode = true; s.adults = 2; s.children = 2; s.playing = true; s.speed = 3600;
-  } else if (id === 'gas_vs_pac') {
-    s.city = 'pont_audemer'; s.dateStr = '2026-01-15'; s.minutes = 1140; s.clouds = 75;
-    s.dpe = 'D'; s.heatType = 'gas'; s.ecsType = 'gas';
-    s.tempInt = 18.5; s.tempTarget = 20; s.panels = 4; s.batteries = 0;
-    s.tv = true; s.led = true;
-  } else if (id === 'pellet_winter') {
-    s.city = 'jemappes'; s.dateStr = '2026-01-18'; s.minutes = 1110; s.clouds = 80;
-    s.dpe = 'C'; s.heatType = 'pellet'; s.ecsType = 'thermo';
-    s.tempInt = 18.5; s.tempTarget = 21; s.panels = 4; s.batteries = 0;
-    s.tv = true; s.led = true;
-  } else if (id === 'worst_winter') {
-    s.city = 'jemappes'; s.dateStr = '2026-12-21'; s.minutes = 1140; s.clouds = 90;
-    s.dpe = 'E'; s.heatType = 'elec'; s.ecsType = 'elec';
-    s.tempInt = 17; s.tempTarget = 21; s.ecsTemp = 45;
-    s.linkyKva = 6; s.batteries = 0; s.hobRings = 2; s.oven = true; s.tv = true; s.led = true;
-  } else if (id === 'heatwave_48') {
-    s.city = 'cavalaire'; s.dateStr = '2026-07-24'; s.minutes = 900; s.clouds = 0;
-    s.autoTemp = false; s.tempExt = 48; s.tempInt = 31; s.tempTarget = 22;
-    s.acOn = true; s.windowOpen = true;
-  } else if (id === 'dinner_4hob') {
-    s.city = 'pont_audemer'; s.dateStr = '2026-11-12'; s.minutes = 1170; s.clouds = 60;
-    s.linkyKva = 9; s.hobRings = 4; s.oven = true; s.kettle = true; s.tv = true; s.led = true;
-  } else if (id === 'backup_outage') {
-    s.city = 'pont_audemer'; s.dateStr = '2026-10-18'; s.minutes = 1200;
-    s.offGrid = true; s.batteries = 1; s.batSoc = 75; s.oven = true; s.hobRings = 2;
-  }
+.ctrl-lbl {
+font-size: 11px;
+color: var(--text-muted);
+font-weight: 600;
+white-space: nowrap;
+}
 
-  s.projCacheKey = '';
-  if (typeof window.syncAll === 'function') window.syncAll();
+.clock-big {
+font-family: var(--font-mono);
+font-size: 14px;
+font-weight: 800;
+color: #f8fafc;
+min-width: 46px;
+text-align: center;
+}
+
+/* Inputs, Selects & Boutons */
+select,
+input[type="date"],
+input[type="number"] {
+background: var(--bg-input);
+color: var(--text);
+border: 1px solid var(--border);
+border-radius: 6px;
+padding: 4px 7px;
+font-size: 11.5px;
+font-family: inherit;
+outline: none;
+}
+
+select:focus,
+input:focus {
+border-color: var(--cyan);
+}
+
+input[type="range"] {
+accent-color: var(--cyan);
+cursor: pointer;
+}
+
+.btn {
+background: var(--bg-input);
+border: 1px solid var(--border);
+color: var(--text);
+border-radius: 7px;
+padding: 5px 10px;
+font-size: 11.5px;
+font-weight: 700;
+cursor: pointer;
+transition: all 0.15s ease;
+display: inline-flex;
+align-items: center;
+justify-content: center;
+gap: 5px;
+}
+
+.btn:hover { border-color: #64748b; background: #1e293b; }
+
+.btn-cyan {
+background: rgba(56, 189, 248, 0.16);
+border-color: var(--cyan);
+color: #bae6fd;
+}
+.btn-cyan:hover { background: rgba(56, 189, 248, 0.28); }
+
+.btn-amber {
+background: rgba(245, 158, 11, 0.15);
+border-color: var(--amber);
+color: #fde68a;
+}
+.btn-amber:hover { background: rgba(245, 158, 11, 0.28); }
+
+.btn-red {
+background: rgba(239, 68, 68, 0.18);
+border-color: var(--red);
+color: #fecaca;
+}
+.btn-red:hover { background: rgba(239, 68, 68, 0.32); }
+
+.btn-green {
+background: rgba(16, 185, 129, 0.18);
+border-color: var(--green);
+color: #a7f3d0;
+}
+
+/* ---------- Bannière d'alerte Disjonction / Surcharge ---------- */
+.alert-banner {
+display: none;
+align-items: center;
+justify-content: space-between;
+gap: 12px;
+background: linear-gradient(90deg, rgba(153, 27, 27, 0.92), rgba(127, 29, 29, 0.92));
+border-bottom: 2px solid var(--red);
+padding: 9px 16px;
+font-size: 12.5px;
+font-weight: 700;
+color: #fff;
+}
+
+.alert-banner.show {
+display: flex;
+}
+
+/* ---------- Espace de travail principal (2 colonnes) ---------- */
+.workspace {
+display: grid;
+grid-template-columns: minmax(0, 1fr) 368px;
+gap: 12px;
+padding: 12px;
+max-width: 1680px;
+margin: 0 auto;
+align-items: start;
+}
+
+@media (max-width: 1120px) {
+.workspace {
+grid-template-columns: 1fr;
+}
+}
+
+.panel {
+background: var(--bg-panel);
+border: 1px solid var(--border);
+border-radius: var(--radius);
+overflow: hidden;
+box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+/* ---------- Scène SVG Maison & Légende des Flux ---------- */
+.stage-wrap {
+display: flex;
+flex-direction: column;
+}
+
+.svg-container {
+position: relative;
+width: 100%;
+background: #091326;
+border-bottom: 1px solid var(--border);
+}
+
+#house-svg {
+display: block;
+width: 100%;
+height: auto;
+user-select: none;
+}
+
+.svg-click {
+cursor: pointer;
+transition: filter 0.15s ease;
+}
+.svg-click:hover {
+filter: brightness(1.18);
+}
+
+.legend-bar {
+display: flex;
+flex-wrap: wrap;
+align-items: center;
+justify-content: space-between;
+gap: 8px 14px;
+padding: 8px 12px;
+background: rgba(15, 23, 42, 0.85);
+border-bottom: 1px solid var(--border);
+font-size: 11px;
+color: var(--text-muted);
+}
+
+.legend-items {
+display: flex;
+flex-wrap: wrap;
+align-items: center;
+gap: 10px;
+}
+
+.leg-item {
+display: inline-flex;
+align-items: center;
+gap: 5px;
+font-weight: 600;
+}
+
+.leg-dot {
+width: 14px;
+height: 4px;
+border-radius: 3px;
+display: inline-block;
+}
+
+/* ---------- Animations SVG (Flux, Flammes, Chaleur, Clim, Spa) ---------- */
+@keyframes dashForward {
+to { stroke-dashoffset: -36; }
+}
+@keyframes dashReverse {
+to { stroke-dashoffset: 36; }
+}
+@keyframes pulseDanger {
+0%, 100% { stroke-opacity: 1; filter: drop-shadow(0 0 4px #ef4444); }
+50% { stroke-opacity: 0.45; filter: drop-shadow(0 0 10px #ef4444); }
+}
+@keyframes riseWave {
+0% { transform: translateY(4px); opacity: 0.2; }
+50% { opacity: 1; }
+100% { transform: translateY(-6px); opacity: 0.1; }
+}
+@keyframes coolWave {
+0% { transform: translateY(-4px); opacity: 0.2; }
+50% { opacity: 1; }
+100% { transform: translateY(6px); opacity: 0.1; }
+}
+@keyframes flameFlicker {
+0%, 100% { transform: scaleY(1); }
+50% { transform: scaleY(1.18); }
+}
+
+.flow-anim {
+stroke-dasharray: 10 8;
+animation: dashForward var(--spd, 1.2s) linear infinite;
+}
+.flow-anim.flow-rev {
+animation-name: dashReverse;
+}
+.pulse-red {
+animation: pulseDanger 0.7s ease-in-out infinite;
+}
+.anim-rise {
+animation: riseWave 1.4s ease-in-out infinite;
+}
+.anim-cool {
+animation: coolWave 1.4s ease-in-out infinite;
+}
+.anim-flame {
+transform-origin: center bottom;
+animation: flameFlicker 0.55s ease-in-out infinite;
+}
+
+/* ---------- Mini-graphique escamotable SOUS la maison ---------- */
+.mini-chart-panel {
+background: var(--bg-panel);
+padding: 8px 12px 10px;
+}
+
+.mini-chart-hd {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+}
+
+.mini-chart-body {
+margin-top: 8px;
+}
+
+#mini-chart-canvas {
+display: block;
+width: 100%;
+height: 148px;
+border-radius: 8px;
+background: #09101f;
+border: 1px solid var(--border);
+}
+
+/* ---------- Vue Tableau Électrique NF C 15-100 ---------- */
+.din-view {
+padding: 14px;
+display: flex;
+flex-direction: column;
+gap: 12px;
+}
+
+.din-shed-bar {
+display: flex;
+flex-wrap: wrap;
+align-items: center;
+justify-content: space-between;
+gap: 10px;
+background: linear-gradient(90deg, rgba(30, 41, 59, 0.95), rgba(15, 23, 42, 0.95));
+border: 1px solid #334155;
+border-left: 4px solid var(--cyan);
+border-radius: 10px;
+padding: 10px 14px;
+}
+
+.din-shed-bar.shedding {
+border-left-color: var(--amber);
+background: linear-gradient(90deg, rgba(120, 53, 15, 0.35), rgba(15, 23, 42, 0.95));
+}
+
+.din-top-row {
+display: grid;
+grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+gap: 10px;
+}
+
+.din-agcp {
+background: var(--bg-card);
+border: 1px solid var(--border);
+border-radius: 10px;
+padding: 11px 13px;
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 10px;
+}
+
+.din-rail-row {
+background: var(--bg-card);
+border: 1px solid var(--border);
+border-radius: 10px;
+padding: 10px;
+}
+
+.din-rail-title {
+font-size: 11.5px;
+font-weight: 700;
+color: var(--text-muted);
+margin-bottom: 8px;
+display: flex;
+justify-content: space-between;
+}
+
+.din-modules {
+display: flex;
+flex-wrap: wrap;
+gap: 8px;
+}
+
+.din-mod {
+background: #0f172a;
+border: 1px solid #334155;
+border-radius: 8px;
+padding: 8px;
+width: 112px;
+display: flex;
+flex-direction: column;
+gap: 5px;
+cursor: pointer;
+transition: border-color 0.15s, transform 0.1s;
+}
+
+.din-mod:hover { border-color: var(--cyan); }
+.din-mod.rcd { width: 148px; border-left: 3px solid var(--cyan); }
+.din-mod.off { opacity: 0.58; border-color: #475569; }
+.din-mod.tripped { border-color: var(--red); background: rgba(127, 29, 29, 0.35); }
+.din-mod.shed { border-color: var(--amber); background: rgba(120, 53, 15, 0.25); }
+
+.din-mod-hd {
+display: flex;
+justify-content: space-between;
+align-items: center;
+font-size: 10.5px;
+font-weight: 800;
+}
+
+.din-switch {
+height: 18px;
+border-radius: 4px;
+font-size: 10px;
+font-weight: 800;
+display: flex;
+align-items: center;
+justify-content: center;
+letter-spacing: 0.04em;
+}
+.din-switch.on { background: #16a34a; color: #fff; }
+.din-switch.off { background: #475569; color: #cbd5e1; }
+.din-switch.tripped { background: #dc2626; color: #fff; }
+
+.btn-test-t {
+background: #eab308;
+color: #0f172a;
+border: none;
+border-radius: 4px;
+font-size: 10px;
+font-weight: 900;
+padding: 1px 6px;
+cursor: pointer;
+}
+
+/* ---------- Vue Grand Graphique 24h / 12 Mois ---------- */
+.chart-view {
+padding: 14px;
+display: flex;
+flex-direction: column;
+gap: 12px;
+}
+
+.chart-toolbar {
+display: flex;
+flex-wrap: wrap;
+align-items: center;
+justify-content: space-between;
+gap: 10px;
+}
+
+.pill-switch {
+display: inline-flex;
+background: var(--bg-input);
+border: 1px solid var(--border);
+border-radius: 8px;
+padding: 2px;
+gap: 2px;
+}
+
+.pill-btn {
+background: transparent;
+border: none;
+color: var(--text-muted);
+border-radius: 6px;
+padding: 5px 10px;
+font-size: 11.5px;
+font-weight: 700;
+cursor: pointer;
+}
+.pill-btn.active {
+background: rgba(56, 189, 248, 0.2);
+color: #e0f2fe;
+}
+
+.chart-checks {
+display: flex;
+flex-wrap: wrap;
+gap: 10px;
+font-size: 11.5px;
+color: var(--text-muted);
+}
+.chart-checks label {
+display: inline-flex;
+align-items: center;
+gap: 5px;
+cursor: pointer;
+}
+
+.chart-kpis {
+display: grid;
+grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+gap: 8px;
+}
+
+.big-chart-box {
+position: relative;
+width: 100%;
+background: #09101f;
+border: 1px solid var(--border);
+border-radius: 10px;
+padding: 8px;
+}
+
+#big-chart-canvas {
+display: block;
+width: 100%;
+height: 390px;
+cursor: crosshair;
+}
+
+.chart-tooltip {
+position: absolute;
+pointer-events: none;
+background: rgba(15, 23, 42, 0.96);
+border: 1px solid var(--cyan);
+border-radius: 8px;
+padding: 8px 10px;
+font-size: 11.5px;
+line-height: 1.5;
+box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+min-width: 170px;
+z-index: 10;
+}
+
+/* ---------- Panneau latéral droit (3 onglets hiérarchisés) ---------- */
+.sidebar {
+display: flex;
+flex-direction: column;
+max-height: calc(100vh - 96px);
+}
+
+@media (max-width: 1120px) {
+.sidebar { max-height: none; }
+}
+
+.stabs {
+display: grid;
+grid-template-columns: repeat(3, 1fr);
+border-bottom: 1px solid var(--border);
+background: rgba(15, 23, 42, 0.85);
+}
+
+.stab {
+background: transparent;
+border: none;
+border-bottom: 2px solid transparent;
+color: var(--text-muted);
+padding: 10px 6px;
+font-size: 11.5px;
+font-weight: 700;
+cursor: pointer;
+transition: all 0.15s;
+}
+.stab:hover { color: var(--text); }
+.stab.active {
+color: var(--cyan);
+border-bottom-color: var(--cyan);
+background: rgba(56, 189, 248, 0.08);
+}
+
+.stab-body {
+padding: 10px;
+overflow-y: auto;
+display: flex;
+flex-direction: column;
+gap: 10px;
+}
+
+.card {
+background: var(--bg-card);
+border: 1px solid var(--border);
+border-radius: 10px;
+padding: 10px;
+display: flex;
+flex-direction: column;
+gap: 8px;
+}
+
+.card-hd {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+font-size: 12px;
+font-weight: 800;
+color: #e2e8f0;
+}
+
+.row {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+}
+
+/* Steppers -- / - / valeur / + / ++ */
+.stepper {
+display: inline-flex;
+align-items: center;
+gap: 3px;
+}
+
+.stepper button {
+background: var(--bg-input);
+border: 1px solid var(--border);
+color: var(--text);
+border-radius: 5px;
+min-width: 24px;
+height: 24px;
+font-size: 11.5px;
+font-weight: 800;
+cursor: pointer;
+}
+.stepper button:hover { border-color: var(--cyan); color: var(--cyan); }
+.stepper button.big-step { font-size: 10px; color: var(--text-muted); }
+
+.stepper input {
+width: 50px;
+height: 24px;
+text-align: center;
+font-family: var(--font-mono);
+font-weight: 700;
+padding: 2px;
+}
+
+/* Lignes d'appareils */
+.app-item {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+background: var(--bg-input);
+border: 1px solid var(--border);
+border-radius: 8px;
+padding: 7px 8px;
+font-size: 11.5px;
+}
+
+.app-item.on {
+border-color: rgba(56, 189, 248, 0.45);
+background: rgba(56, 189, 248, 0.06);
+}
+
+.kpi-grid-2 {
+display: grid;
+grid-template-columns: 1fr 1fr;
+gap: 6px;
+}
+
+.mini-kpi {
+background: var(--bg-input);
+border: 1px solid var(--border);
+border-radius: 8px;
+padding: 6px 8px;
+}
+.mini-kpi .l { font-size: 10px; color: var(--text-muted); font-weight: 600; }
+.mini-kpi .v { font-family: var(--font-mono); font-size: 12.5px; font-weight: 700; margin-top: 2px; }
+
+/* Étiquette DPE Officielle & Climat (GES) */
+.dpe-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.dpe-box {
+background: var(--bg-input);
+border: 1px solid var(--border);
+border-radius: 8px;
+padding: 7px 8px;
+display: flex;
+flex-direction: column;
+gap: 4px;
+}
+.dpe-letter-big {
+display: inline-flex;
+align-items: center;
+justify-content: center;
+width: 34px;
+height: 34px;
+border-radius: 7px;
+font-family: var(--font-mono);
+font-size: 20px;
+font-weight: 900;
+color: #fff;
+box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.dpe-bar-row {
+display: flex;
+align-items: center;
+height: 11px;
+font-size: 9px;
+font-weight: 800;
+}
+.dpe-pill {
+height: 100%;
+border-radius: 3px;
+display: flex;
+align-items: center;
+padding-left: 4px;
+font-family: var(--font-mono);
+transition: opacity 0.2s, transform 0.2s;
+}
+.dpe-pill.dim { opacity: 0.28; }
+.dpe-pill.active {
+opacity: 1;
+outline: 1.5px solid #fff;
+transform: scaleX(1.03);
+transform-origin: left;
+}
+
+/* Smart Grid : Tempo, Délesteur & V2H */
+.tempo-pills {
+display: grid;
+grid-template-columns: repeat(3, 1fr);
+gap: 5px;
+}
+.tempo-btn {
+border: 1px solid var(--border);
+background: var(--bg-input);
+color: var(--text-muted);
+border-radius: 7px;
+padding: 5px 4px;
+font-size: 10.5px;
+font-weight: 700;
+cursor: pointer;
+transition: all 0.15s;
+text-align: center;
+}
+.tempo-btn.active-blue  { background: rgba(59, 130, 246, 0.22); border-color: #3b82f6; color: #93c5fd; }
+.tempo-btn.active-white { background: rgba(226, 232, 240, 0.18); border-color: #e2e8f0; color: #f8fafc; }
+.tempo-btn.active-red   { background: rgba(239, 68, 68, 0.25); border-color: #ef4444; color: #fca5a5; }
+
+.shed-badge {
+font-family: var(--font-mono);
+font-size: 10.5px;
+padding: 6px 8px;
+border-radius: 7px;
+background: rgba(15, 23, 42, 0.7);
+border: 1px solid var(--border);
+color: var(--text-muted);
+}
+.shed-badge.active {
+background: rgba(245, 158, 11, 0.16);
+border-color: var(--amber);
+color: #fde68a;
+font-weight: 700;
+}
