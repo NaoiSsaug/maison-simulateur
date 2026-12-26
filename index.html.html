@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HéliHome V6.1 — Maison-Simulateur (Solaire, Smart Grid & DPE)</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- =====================================================================
+       BARRE SUPÉRIEURE : MARQUE, VUES, LOCALISATION, HORLOGE & SCÉNARIOS
+       ===================================================================== -->
+  <header class="topbar">
+    <div class="topbar-row">
+      <div class="brand">
+        <div class="brand-logo">☀️</div>
+        <div>
+          <div class="brand-title">
+            HéliHome V6.1 <span style="font-weight:500;color:var(--cyan);font-size:12px;">— Maison-Simulateur</span>
+          </div>
+          <div class="brand-sub">SunPower · Enphase IQ 5P · Linky · Tempo & Délesteur · V2H 60 kWh · DPE</div>
+        </div>
+      </div>
+
+      <nav class="view-tabs" aria-label="Vues principales">
+        <button id="vtab-house" class="vtab active" onclick="switchView('house')">🏠 Maison & Flux</button>
+        <button id="vtab-panel" class="vtab" onclick="switchView('panel')">⚡ Tableau NF C 15-100</button>
+        <button id="vtab-chart" class="vtab" onclick="switchView('chart')">📈 Graphiques 24h / 12 Mois</button>
+      </nav>
+    </div>
+
+    <div class="ctrl-bar">
+      <div class="ctrl-box">
+        <span class="ctrl-lbl">📍</span>
+        <select id="sel-city" onchange="state.city=this.value; state.projCacheKey=''; syncAll();">
+          <option value="pont_audemer" selected>Pont-Audemer (49.35°N)</option>
+          <option value="jemappes">Jemappes (50.45°N)</option>
+          <option value="cavalaire">Cavalaire-sur-Mer (43.17°N)</option>
+        </select>
+      </div>
+
+      <div class="ctrl-box">
+        <input id="inp-date" type="date" value="2026-01-01" onchange="state.dateStr=this.value||'2026-01-01'; state.projCacheKey=''; syncAll();" />
+      </div>
+
+      <div class="ctrl-box" style="gap:6px;">
+        <button id="btn-play" class="btn btn-cyan" style="padding:3px 9px;" onclick="togglePlay()">
+          <span id="play-ico">▶</span> <span id="play-txt">Simuler</span>
+        </button>
+        <span id="clock-display" class="clock-big">00:00</span>
+        <input id="rng-time" type="range" min="0" max="1439" step="5" value="0" style="width:88px;"
+               oninput="state.minutes=Number(this.value); syncAll();" />
+      </div>
+
+      <div class="ctrl-box">
+        <span class="ctrl-lbl">⏩</span>
+        <select id="sel-speed" onchange="state.speed=Number(this.value);">
+          <option value="1">×1 (Temps réel)</option>
+          <option value="60" selected>×60 (1 min/s)</option>
+          <option value="600">×600 (10 min/s)</option>
+          <option value="3600">×3600 (1 h/s)</option>
+          <option value="14400">×14400 (4 h/s)</option>
+          <option value="28800">×28800 (24h / 3s)</option>
+          <option value="86400">×86400 (1 jour/s)</option>
+        </select>
+      </div>
+
+      <button id="btn-family-top" class="btn" onclick="toggleFamilyMode()">👨‍👩‍👧‍👦 Vie normale</button>
+
+      <div class="ctrl-box" style="margin-left:auto;">
+        <span class="ctrl-lbl">🎬 Scénario:</span>
+        <select id="sel-scenario" onchange="applyScenario(this.value)">
+          <option value="init_2026" selected>1er Janvier 2026 (00h00)</option>
+          <option value="tempo_red">🔴 Tempo Jour Rouge (Arbitrage + V2H)</option>
+          <option value="shedder_6kva">🛡️ Test Délesteur 6 kVA (3 Plaques + VE)</option>
+          <option value="summer_opt">Été Solaire Optimisé</option>
+          <option value="family_life">Vie normale (Famille)</option>
+          <option value="gas_vs_pac">Hiver Chaudière Gaz (Impact DPE)</option>
+          <option value="pellet_winter">Hiver Poêle à Granulés</option>
+          <option value="worst_winter">Pic Hiver 19h (Surcharge)</option>
+          <option value="heatwave_48">Canicule Extrême 48°C</option>
+          <option value="dinner_4hob">Dîner 4 Plaques + Four</option>
+          <option value="backup_outage">Coupure Réseau (Backup)</option>
+        </select>
+      </div>
+    </div>
+  </header>
+
+  <!-- BANNIÈRE D'ALERTE DISJONCTION -->
+  <div id="alert-banner" class="alert-banner" role="alert">
+    <span id="alert-msg">⚡ DISJONCTION LINKY</span>
+    <button class="btn btn-amber" onclick="resetTrips()">🔄 Réarmer la protection</button>
+  </div>
+
+  <!-- =====================================================================
+       ESPACE DE TRAVAIL : SCÈNE CENTRALE + PANNEAU LATÉRAL 3 ONGLETS
+       ===================================================================== -->
+  <main class="workspace">
+    <!-- COLONNE GAUCHE : 3 VUES COMMUTABLES -->
+    <section class="panel">
+
+      <!-- ==================== VUE 1 : MAISON & FLUX SVG ==================== -->
+      <div id="view-house" class="stage-wrap">
+        <div class="svg-container">
+          <svg id="house-svg" viewBox="0 0 960 475" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="sky-grad" x1="0" y1="0" x2="0" y2="1">
+                <stop id="sky-stop-1" offset="0%" stop-color="#050914" />
+                <stop id="sky-stop-2" offset="100%" stop-color="#0f172a" />
+              </linearGradient>
+              <linearGradient id="pv-grad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#0284c7" />
+                <stop offset="100%" stop-color="#1d4ed8" />
+              </linearGradient>
+              <linearGradient id="ecs-grad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#ef4444" />
+                <stop offset="50%" stop-color="#f59e0b" />
+                <stop offset="100%" stop-color="#38bdf8" />
+              </linearGradient>
+            </defs>
+
+            <!-- Ciel & Sol -->
+            <rect width="960" height="475" fill="url(#sky-grad)" />
+            <rect y="438" width="960" height="37" fill="#091321" />
+            <line x1="0" y1="438" x2="960" y2="438" stroke="#1e293b" stroke-width="2" />
+
+            <!-- Soleil & Nuages -->
+            <g id="svg-sun" transform="translate(480, 90)" opacity="0">
+              <circle r="34" fill="rgba(250,204,21,0.18)" />
+              <circle r="19" fill="#fde047" />
+            </g>
+            <g id="svg-clouds" opacity="0.45" fill="rgba(148,163,184,0.22)">
+              <ellipse cx="195" cy="95" rx="48" ry="18" />
+              <ellipse cx="222" cy="86" rx="34" ry="15" />
+              <ellipse cx="675" cy="88" rx="56" ry="20" />
+              <ellipse cx="715" cy="79" rx="38" ry="16" />
+            </g>
+
+            <!-- HUD Localisation & Météo -->
+            <g transform="translate(14, 14)">
+              <rect width="222" height="44" rx="8" fill="rgba(11,17,32,0.82)" stroke="#243247" />
+              <text id="svg-city-lbl" x="10" y="18" fill="#94a3b8" font-family="monospace" font-size="10" font-weight="700">PONT-AUDEMER · 49.35°N</text>
+              <text id="svg-weather-lbl" x="10" y="35" fill="#38bdf8" font-family="monospace" font-size="11.5" font-weight="700">4.0°C · 🌙 Nuit · ☁ 45%</text>
+            </g>
+
+            <!-- Pylône ENEDIS -->
+            <g transform="translate(46, 200)" stroke="#475569" stroke-width="2.5" fill="none">
+              <line x1="0" y1="238" x2="0" y2="0" />
+              <line x1="-22" y1="16" x2="22" y2="16" />
+              <line x1="-15" y1="36" x2="15" y2="36" />
+              <text x="0" y="-8" text-anchor="middle" fill="#64748b" stroke="none" font-size="9.5" font-weight="800">ENEDIS</text>
+            </g>
+
+            <!-- Compteur LINKY -->
+            <g class="svg-click" onclick="switchView('panel')" transform="translate(14, 294)">
+              <rect id="svg-linky-box" width="96" height="142" rx="10" fill="#111827" stroke="#475569" stroke-width="2.5" />
+              <text x="48" y="18" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="800">LINKY</text>
+              <rect id="svg-linky-screen" x="10" y="25" width="76" height="48" rx="5" fill="#84cc16" />
+              <text id="svg-linky-va" x="48" y="47" text-anchor="middle" fill="#0f172a" font-family="monospace" font-size="13" font-weight="900">0 VA</text>
+              <text id="svg-linky-mode" x="48" y="64" text-anchor="middle" fill="#0f172a" font-size="8.5" font-weight="800">VEILLE</text>
+              <text id="svg-linky-max" x="48" y="96" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9.5">Max 6 kVA</text>
+              <rect x="10" y="106" width="76" height="8" rx="4" fill="#1e293b" />
+              <rect id="svg-linky-bar" x="10" y="106" width="0" height="8" rx="4" fill="#f59e0b" />
+              <text x="48" y="130" text-anchor="middle" fill="#64748b" font-size="8.5">Cliquer → Tableau</text>
+            </g>
+
+            <!-- Armoire ENPHASE IQ Controller + Batterie IQ 5P -->
+            <g transform="translate(132, 232)">
+              <rect width="104" height="206" rx="10" fill="#111827" stroke="#243247" stroke-width="2" />
+              <text x="52" y="18" text-anchor="middle" fill="#38bdf8" font-size="9.5" font-weight="800">ENPHASE IQ</text>
+
+              <!-- IQ System Controller -->
+              <rect x="10" y="25" width="84" height="58" rx="6" fill="#0f172a" stroke="#38bdf8" stroke-width="1.4" />
+              <text x="52" y="45" text-anchor="middle" fill="#f1f5f9" font-size="9.5" font-weight="700">IQ Controller</text>
+              <text id="svg-iq-state" x="52" y="67" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="8.5" font-weight="700">VEILLE</text>
+
+              <!-- Jauge Batterie IQ 5P -->
+              <rect x="12" y="106" width="20" height="58" rx="4" fill="#0f172a" stroke="#475569" stroke-width="1.5" />
+              <rect x="17" y="101" width="10" height="5" rx="1" fill="#475569" />
+              <rect id="svg-bat-fill" x="15" y="136" width="14" height="26" rx="2" fill="#38bdf8" />
+
+              <text id="svg-bat-title" x="38" y="124" fill="#f1f5f9" font-family="monospace" font-size="8.8" font-weight="700">0 Batterie</text>
+              <text id="svg-bat-w" x="38" y="140" fill="#94a3b8" font-family="monospace" font-size="8.5">Cliquez +</text>
+
+              <!-- Boutons - / + Batteries directs -->
+              <g class="svg-click" onclick="stepVal('batteries', -1, 0, 6)" transform="translate(14, 174)">
+                <rect width="34" height="22" rx="5" fill="#1e293b" stroke="#475569" />
+                <text x="17" y="15" text-anchor="middle" fill="#f1f5f9" font-size="14" font-weight="800">−</text>
+              </g>
+              <g class="svg-click" onclick="stepVal('batteries', 1, 0, 6)" transform="translate(56, 174)">
+                <rect width="34" height="22" rx="5" fill="#0284c7" stroke="#38bdf8" />
+                <text x="17" y="15" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="800">+</text>
+              </g>
+            </g>
+
+            <!-- CÂBLES ANIMÉS (5 segments distincts) -->
+            <!-- 1. Toit SunPower -> Enphase IQ -->
+            <path id="wire-pv-iq" d="M 380 185 L 184 185 L 184 257" fill="none" stroke="#334155" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+            <!-- 2. Enphase IQ <-> Batteries IQ -->
+            <path id="wire-iq-bat" d="M 184 315 L 184 334" fill="none" stroke="#334155" stroke-width="3" stroke-linecap="round" />
+            <!-- 3. Linky <-> Enphase IQ -->
+            <path id="wire-linky-iq" d="M 110 340 L 142 340 L 142 286" fill="none" stroke="#334155" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+            <!-- 4. Enphase IQ -> Maison -->
+            <path id="wire-iq-house" d="M 226 286 L 252 286" fill="none" stroke="#334155" stroke-width="3" stroke-linecap="round" />
+            <!-- 5. Maison <-> Borne VE / V2H -->
+            <path id="wire-house-ev" d="M 730 330 L 762 330" fill="none" stroke="#334155" stroke-width="3" stroke-linecap="round" />
+
+            <!-- STRUCTURE DE LA MAISON -->
+            <g>
+              <!-- Toit -->
+              <polygon points="228,220 490,94 752,220" fill="#1e293b" stroke="#334155" stroke-width="2.5" />
+              <!-- Panneaux solaires rendus dynamiquement ici -->
+              <g id="svg-panels-layer"></g>
+
+              <!-- Pill de contrôle SunPower sur le toit -->
+              <g transform="translate(352, 42)">
+                <rect width="276" height="44" rx="9" fill="rgba(11,17,32,0.88)" stroke="#38bdf8" stroke-width="1.2" />
+                <text id="svg-pv-title" x="12" y="18" fill="#cbd5e1" font-family="monospace" font-size="9.5" font-weight="700">SUNPOWER 4 × 430 Wc (Sud)</text>
+                <text id="svg-pv-w" x="12" y="35" fill="#38bdf8" font-family="monospace" font-size="13" font-weight="800">0 W</text>
+                <g class="svg-click" onclick="stepVal('panels', -1, 0, 40)" transform="translate(206, 9)">
+                  <rect width="28" height="26" rx="6" fill="#1e293b" stroke="#475569" />
+                  <text x="14" y="18" text-anchor="middle" fill="#f1f5f9" font-size="15" font-weight="800">−</text>
+                </g>
+                <g class="svg-click" onclick="stepVal('panels', 1, 0, 40)" transform="translate(240, 9)">
+                  <rect width="28" height="26" rx="6" fill="#0284c7" stroke="#38bdf8" />
+                  <text x="14" y="18" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="800">+</text>
+                </g>
+              </g>
+
+              <!-- Murs principaux + teinte thermique -->
+              <rect x="248" y="220" width="484" height="218" fill="#0f172a" stroke="#334155" stroke-width="2.5" />
+              <rect id="house-thermal-tint" x="250" y="222" width="480" height="214" fill="rgba(15,23,42,0.25)" />
+              <!-- Ligne d'étage R+1 (visible si maison à étage) -->
+              <line id="svg-r1-line" x1="250" y1="336" x2="730" y2="336" stroke="#334155" stroke-dasharray="6 4" stroke-width="1.5" opacity="0" />
+
+              <!-- Bandeau Température Intérieure + DPE + HVAC -->
+              <g transform="translate(254, 226)">
+                <rect width="472" height="24" rx="6" fill="rgba(11,17,32,0.9)" stroke="#243247" />
+                <text id="svg-int-txt" x="8" y="16" fill="#facc15" font-family="monospace" font-size="10.2" font-weight="700">Int: 19.5°C (cons. 20°C)</text>
+                <text id="svg-dpe-txt" x="228" y="16" fill="#34d399" font-family="monospace" font-size="10" font-weight="700">Iso B → DPE B · 100 m²</text>
+                <text id="svg-hvac-txt" x="464" y="16" text-anchor="end" fill="#38bdf8" font-family="monospace" font-size="10" font-weight="700">HVAC: 0 W</text>
+              </g>
+
+              <!-- Titres de pièces -->
+              <text x="260" y="264" fill="#64748b" font-size="9" font-weight="800">CUISINE</text>
+              <text x="424" y="264" fill="#64748b" font-size="9" font-weight="800">SALON & CONFORT</text>
+              <text x="588" y="264" fill="#64748b" font-size="9" font-weight="800">BUANDERIE</text>
+
+              <!-- === ZONE CUISINE === -->
+              <!-- Plaques Induction (0..4 feux) -->
+              <g class="svg-click" onclick="cycleHob()" transform="translate(258, 270)">
+                <rect id="n-hob-box" width="76" height="54" rx="6" fill="#162032" stroke="#334155" stroke-width="1.5" />
+                <text x="6" y="13" fill="#e2e8f0" font-size="8.5" font-weight="700">🍳 Plaques</text>
+                <circle id="hob-r1" cx="17" cy="28" r="6" fill="none" stroke="#475569" stroke-width="1.8" />
+                <circle id="hob-r2" cx="32" cy="28" r="6" fill="none" stroke="#475569" stroke-width="1.8" />
+                <circle id="hob-r3" cx="47" cy="28" r="6" fill="none" stroke="#475569" stroke-width="1.8" />
+                <circle id="hob-r4" cx="62" cy="28" r="6" fill="none" stroke="#475569" stroke-width="1.8" />
+                <text id="n-hob-w" x="6" y="48" fill="#94a3b8" font-family="monospace" font-size="8.5">0 feu · 0 W</text>
+              </g>
+
+              <!-- Four -->
+              <g class="svg-click" onclick="toggleBool('oven')" transform="translate(340, 270)">
+                <rect id="n-oven-box" width="76" height="54" rx="6" fill="#162032" stroke="#334155" stroke-width="1.5" />
+                <text x="6" y="13" fill="#e2e8f0" font-size="8.5" font-weight="700">🔥 Four</text>
+                <text id="n-oven-st" x="6" y="29" fill="#94a3b8" font-size="9">Éteint</text>
+                <text id="n-oven-w" x="6" y="48" fill="#94a3b8" font-family="monospace" font-size="9">0 W</text>
+              </g>
+
+              <!-- Frigo -->
+              <g class="svg-click" onclick="toggleBool('fridge')" transform="translate(258, 330)">
+                <rect id="n-fridge-box" width="76" height="48" rx="6" fill="#162032" stroke="#334155" stroke-width="1.5" />
+                <text x="6" y="14" fill="#e2e8f0" font-size="8.5" font-weight="700">🧊 Frigo</text>
+                <text id="n-fridge-w" x="6" y="38" fill="#94a3b8" font-family="monospace" font-size="9.5">12 W</text>
+              </g>
+
+              <!-- Lave-vaisselle -->
+              <g class="svg-click" onclick="toggleBool('dishwasher')" transform="translate(340, 330)">
+                <rect id="n-dw-box" width="76" height="48" rx="6" fill="#162032" stroke="#334155" stroke-width="1.5" />
+                <text x="6" y="14" fill="#e2e8f0" font-size="8.5" font-weight="700">🍽️ L-Vaiss.</text>
+                <text id="n-dw-w" x="6" y="38" fill="#94a3b8" font-family="monospace" font-size="9.5">0 W</text>
+              </g>
+
+              <!-- Bouilloire -->
+              <g class="svg-click" onclick="toggleBool('kettle')" transform="translate(258, 384)">
+                <rect id="n-kettle-box" width="158" height="42" rx="6" fill="#162032" stroke="#334155" stroke-width="1.5" />
+                <text x="8" y="25" fill="#e2e8f0" font-size="9" font-weight="700">☕ Bouilloire (2200 W)</text>
+                <text id="n-kettle-w" x="150" y="25" text-anchor="end" fill="#94a3b8" font-family="monospace" font-size="9.5">0 W</text>
+              </g>
+
+              <!-- === ZONE SALON & CONFORT === -->
+              <!-- Chauffage (Radiateur / PAC / Gaz / Granulés + Animations) -->
+              <g class="svg-click" onclick="cycleHeatQuick()" transform="translate(422, 270)">
+                <rect id="n-heat-box" width="76" height="54" rx="6" fill="#162032" stroke="#334155" stroke-width="1.5" />
+                <rect id="heat-body" x="8" y="21" width="30" height="14" rx="2" fill="#334155" stroke="#64748b" />
+                <g id="heat-flames" opacity="0" transform="translate(17, 22)">
+                  <path d="M 6 12 Q 2 6 6 1 Q 10 6 6 12 Z" fill="#f97316" class="anim-flame" />
+                  <path d="M 6 12 Q 4 8 6 4 Q 8 8 6 12 Z" fill="#fde047" class="anim-flame" />
+                </g>
+                <g id="heat-gas-flame" opacity="0" transform="translate(17, 22)">
+                  <path d="M 6 12 Q 2 6 6 1 Q 10 6 6 12 Z" fill="#2563eb" class="anim-flame" />
+                  <path d="M 6 12 Q 4 8 6 4 Q 8 8 6 12 Z" fill="#38bdf8" class="anim-flame" />
+                </g>
+                <text id="n-heat-lbl" x="6" y="13" fill="#e2e8f0" font-size="8.5" font-weight="700">♻ PAC</text>
+                <text id="n-heat-w" x="6" y="48" fill="#94a3b8" font-family="monospace" font-size="8.8">0 W</text>
+                <g id="plume-heat" opacity="0" transform="translate(44, 15)">
+                  <path d="M 4 18 Q 0 10 4 2" fill="none" stroke="#fb923c" stroke-width="2" class="anim-rise" />
+                  <path d="M 13 18 Q 9 10 13 2" fill="none" stroke="#ef4444" stroke-width="2" class="anim-rise" />
+                  <path d="M 22 18 Q 18 10 22 2" fill="none" stroke="#f59e0b" stroke-width="1.8" class="anim-rise" />
+                </g>
+              </g>
+
+              <!-- Climatisation Split + Flux Froid -->
+              <g class="svg-click" onclick="toggleBool('acOn')" transform="translate(504, 270)">
+                <rect id="n-ac-box" width="76" height="54" rx="6" fill="#162032" stroke="#334155" stroke-width="1.5" />
+                <rect x="8" y="8" width="60" height="12" rx="3" fill="#1e293b" stroke="#64748b" />
+                <g id="plume-ac" opacity="0" transform="translate(14, 22)">
+                  <path d="M 6 0 Q 2 7 6 14" fill="none" stroke="#38bdf8" stroke-width="2" class="anim-cool" />
+                  <path d="M 22 0 Q 18 7 22 14" fill="none" stroke="#7dd3fc" stroke-width="2" class="anim-cool" />
+                  <path d="M 38 0 Q 34 7 38 14" fill="none" stroke="#38bdf8" stroke-width="2" class="anim-cool" />
+                </g>
+                <text id="n-ac-w" x="6" y="48" fill="#94a3b8" font-family="monospace" font-size="9">❄ 0 W</text>
+              </g>
+
+              <!-- TV 4K & PC -->
+              <g class="svg-click" onclick="toggleBool('tv')" transform="translate(422, 330)">
+                <rect id="n-tv-box" width="76" height="48" rx="6" fill="#162032" stroke="#334155" stroke-width="1.5" />
+                <text x="6" y="14" fill="#e2e8f0" font-size="8.5" font-weight="700">📺 TV 4K</text>
+                <text id="n-tv-w" x="6" y="38" fill="#94a3b8" font-family="monospace" font-size="9.5">0 W</text>
+              </g>
+              <g class="svg-click" onclick="toggleBool('pc')" transform="translate(504, 330)">
+                <rect id="n-pc-box" width="76" height="48" rx="6" fill="#162032" stroke="#334155" stroke-width="1.5" />
+                <text x="6" y="14" fill="#e2e8f0" font-size="8.5" font-weight="700">💻 PC</text>
+                <text id="n-pc-w" x="6" y="38" fill="#94a3b8" font-family="monospace" font-size="9.5">0 W</text>
+              </g>
+
+              <!-- LED & Box/VMC -->
+              <g class="svg-click" onclick="toggleBool('led')" transform="translate(422, 384)">
+                <rect id="n-led-box" width="76" height="42" rx="6" fill="#162032" stroke="#334155" stroke-width="1.5" />
+                <text x="6" y="15" fill="#e2e8f0" font-size="8.5" font-weight="700">💡 LED</text>
+                <text id="n-led-w" x="6" y="34" fill="#94a3b8" font-family="monospace" font-size="9">0 W</text>
+              </g>
+              <g class="svg-click" onclick="toggleBool('boxWifi')" transform="translate(504, 384)">
+                <rect width="76" height="42" rx="6" fill="#162032" stroke="#334155" stroke-width="1.5" />
+                <text x="6" y="15" fill="#e2e8f0" font-size="8.5" font-weight="700">📶 Box/VMC</text>
+                <text id="n-base-w" x="6" y="34" fill="#94a3b8" font-family="monospace" font-size="9">65 W</text>
+              </g>
+
+              <!-- === ZONE BUANDERIE === -->
+              <!-- Ballon ECS 200L -->
+              <g class="svg-click" onclick="takeShower()" transform="translate(586, 270)">
+                <rect id="n-ecs-box" width="114" height="54" rx="6" fill="#162032" stroke="#334155" stroke-width="1.5" />
+                <rect x="8" y="8" width="16" height="38" rx="6" fill="url(#ecs-grad)" />
+                <text x="30" y="16" fill="#e2e8f0" font-size="8.8" font-weight="700">🚿 ECS 200L</text>
+                <text id="n-ecs-t" x="30" y="31" fill="#34d399" font-family="monospace" font-size="9.5" font-weight="700">55°C ✓</text>
+                <text id="n-ecs-w" x="30" y="45" fill="#94a3b8" font-family="monospace" font-size="9">0 W</text>
+              </g>
+
+              <!-- Lave-linge & Sèche-linge -->
+              <g class="svg-click" onclick="toggleBool('washer')" transform="translate(586, 330)">
+                <rect id="n-wash-box" width="114" height="48" rx="6" fill="#162032" stroke="#334155" stroke-width="1.5" />
+                <text x="8" y="16" fill="#e2e8f0" font-size="8.8" font-weight="700">🧺 Lave-linge</text>
+                <text id="n-wash-w" x="8" y="37" fill="#94a3b8" font-family="monospace" font-size="9.5">0 W</text>
+              </g>
+              <g class="svg-click" onclick="toggleBool('dryer')" transform="translate(586, 384)">
+                <rect id="n-dry-box" width="114" height="42" rx="6" fill="#162032" stroke="#334155" stroke-width="1.5" />
+                <text x="8" y="15" fill="#e2e8f0" font-size="8.8" font-weight="700">🌀 Sèche-linge</text>
+                <text id="n-dry-w" x="8" y="34" fill="#94a3b8" font-family="monospace" font-size="9">0 W</text>
+              </g>
+
+              <!-- Fenêtre cliquable (mur droit) + flux air chaud/froid -->
+              <g class="svg-click" onclick="toggleWindow()" transform="translate(708, 272)">
+                <rect id="svg-win-rect" width="18" height="72" rx="4" fill="#0f172a" stroke="#64748b" stroke-width="2" />
+                <line x1="9" y1="0" x2="9" y2="72" stroke="#475569" stroke-width="1" />
+                <g id="svg-win-flow" opacity="0">
+                  <path d="M 32 18 L -8 18" stroke="#38bdf8" stroke-width="2.2" stroke-dasharray="5 3" />
+                  <path d="M 32 36 L -8 36" stroke="#38bdf8" stroke-width="2.2" stroke-dasharray="5 3" />
+                  <path d="M 32 54 L -8 54" stroke="#38bdf8" stroke-width="2.2" stroke-dasharray="5 3" />
+                </g>
+              </g>
+            </g>
+
+            <!-- === ZONE EXTÉRIEURE DROITE : BORNE VE / V2H, PISCINE & JACUZZI 38°C === -->
+            <g class="svg-click" onclick="cycleEV()" transform="translate(762, 270)">
+              <rect id="n-ev-box" width="184" height="54" rx="8" fill="#111827" stroke="#334155" stroke-width="1.8" />
+              <text x="10" y="20" fill="#e2e8f0" font-size="10" font-weight="800">🚗 Borne VE / V2H 60kWh</text>
+              <text id="n-ev-w" x="10" y="40" fill="#94a3b8" font-family="monospace" font-size="10.5" font-weight="700">OFF · 70%</text>
+            </g>
+
+            <g class="svg-click" onclick="toggleBool('pool')" transform="translate(762, 330)">
+              <rect id="n-pool-box" width="184" height="48" rx="8" fill="#111827" stroke="#334155" stroke-width="1.8" />
+              <text x="10" y="19" fill="#e2e8f0" font-size="10" font-weight="800">🏊 Pompe Piscine (1.5 kW)</text>
+              <text id="n-pool-w" x="10" y="38" fill="#94a3b8" font-family="monospace" font-size="10">OFF</text>
+            </g>
+
+            <g class="svg-click" onclick="toggleBool('jacuzzi')" transform="translate(762, 384)">
+              <rect id="n-spa-box" width="184" height="52" rx="8" fill="#111827" stroke="#334155" stroke-width="1.8" />
+              <text x="10" y="19" fill="#e2e8f0" font-size="10" font-weight="800">♨️ Jacuzzi / Spa 38°C</text>
+              <text id="n-spa-w" x="10" y="39" fill="#94a3b8" font-family="monospace" font-size="10">OFF (38°C)</text>
+              <g id="svg-spa-steam" opacity="0" transform="translate(148, 8)">
+                <path d="M 4 20 Q 0 11 4 2" fill="none" stroke="#f472b6" stroke-width="2" class="anim-rise" />
+                <path d="M 14 20 Q 10 11 14 2" fill="none" stroke="#fbcfe8" stroke-width="2" class="anim-rise" />
+              </g>
+            </g>
+          </svg>
+        </div>
+
+        <!-- LÉGENDE COMPLÈTE DES FLUX PAR COULEUR -->
+        <div class="legend-bar">
+          <div class="legend-items">
+            <span class="leg-item"><span class="leg-dot" style="background:var(--cyan);"></span>Solaire direct</span>
+            <span class="leg-item"><span class="leg-dot" style="background:var(--green);"></span>Charge batterie</span>
+            <span class="leg-item"><span class="leg-dot" style="background:var(--purple);"></span>Décharge batterie</span>
+            <span class="leg-item"><span class="leg-dot" style="background:var(--lime);"></span>Export surplus Linky</span>
+            <span class="leg-item"><span class="leg-dot" style="background:var(--amber);"></span>Import payant</span>
+            <span class="leg-item"><span class="leg-dot" style="background:var(--red);"></span>Danger (≥85%)</span>
+          </div>
+          <span style="font-size:10.5px;">Astuce : cliquez sur le toit, les batteries, la fenêtre ou les appareils !</span>
+        </div>
+
+        <!-- MINI-GRAPHIQUE 24H PLACÉ PROPREMENT SOUS LA MAISON (ESCAMOTABLE) -->
+        <div class="mini-chart-panel">
+          <div class="mini-chart-hd">
+            <span style="font-size:12px;font-weight:800;">📈 Courbes 24h (Solaire vs Consommation & Seuil Linky)</span>
+            <div style="display:flex;gap:6px;">
+              <button id="btn-toggle-mini" class="btn" style="padding:3px 9px;font-size:11px;" onclick="toggleMiniChart()">▾ Réduire</button>
+              <button class="btn btn-cyan" style="padding:3px 9px;font-size:11px;" onclick="setChartMode('24h'); switchView('chart');">🔍 Agrandir</button>
+            </div>
+          </div>
+          <div id="mini-chart-body" class="mini-chart-body">
+            <canvas id="mini-chart-canvas"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== VUE 2 : TABLEAU NF C 15-100 ==================== -->
+      <div id="view-panel" class="din-view hidden">
+        <div id="din-shedder-module" class="din-shed-bar"></div>
+        <div class="din-top-row">
+          <div id="din-agcp-status" class="din-agcp"></div>
+          <div class="din-agcp">
+            <div>
+              <div style="font-weight:800;font-size:12.5px;">ℹ️ Norme NF C 15-100 Interactive</div>
+              <div style="font-size:11px;color:var(--text-muted);">Cliquez sur un disjoncteur pour couper un circuit ou sur le bouton jaune <b>T</b> d'un différentiel 30 mA.</div>
+            </div>
+          </div>
+        </div>
+        <div id="din-rails-container" style="display:flex;flex-direction:column;gap:10px;"></div>
+      </div>
+
+      <!-- ==================== VUE 3 : GRAND GRAPHIQUE ==================== -->
+      <div id="view-chart" class="chart-view hidden">
+        <div class="chart-toolbar">
+          <div class="pill-switch">
+            <button id="cm-24h" class="pill-btn active" onclick="setChartMode('24h')">🕒 Courbes 24h</button>
+            <button id="cm-year" class="pill-btn" onclick="setChartMode('year')">📅 12 Mois (Année)</button>
+          </div>
+
+          <div id="chart-24h-checks" class="chart-checks">
+            <label><input id="chk-c-sol" type="checkbox" checked onchange="drawBigChart()" /> <span style="color:#38bdf8;">☀ Solaire</span></label>
+            <label><input id="chk-c-load" type="checkbox" checked onchange="drawBigChart()" /> <span style="color:#f59e0b;">⚡ Conso</span></label>
+            <label><input id="chk-c-linky" type="checkbox" checked onchange="drawBigChart()" /> <span style="color:#a3e635;">🔌 Linky</span></label>
+            <label><input id="chk-c-bat" type="checkbox" checked onchange="drawBigChart()" /> <span style="color:#a855f7;">🔋 SOC %</span></label>
+            <label><input id="chk-c-tin" type="checkbox" checked onchange="drawBigChart()" /> <span style="color:#f472b6;">🌡️ T° Int</span></label>
+          </div>
+        </div>
+
+        <div class="chart-kpis">
+          <div class="mini-kpi"><div id="gk-lbl-sol" class="l">☀ Production 24h</div><div id="gk-sol" class="v" style="color:#38bdf8;">0.0 kWh</div></div>
+          <div class="mini-kpi"><div id="gk-lbl-load" class="l">⚡ Consommation 24h</div><div id="gk-load" class="v" style="color:#f59e0b;">0.0 kWh</div></div>
+          <div class="mini-kpi"><div class="l">Autoconsommation</div><div id="gk-auto" class="v" style="color:var(--cyan);">0 %</div></div>
+          <div class="mini-kpi"><div class="l">Autonomie</div><div id="gk-auton" class="v" style="color:var(--green);">0 %</div></div>
+          <div class="mini-kpi"><div id="gk-lbl-cost" class="l">💶 Facture nette 24h</div><div id="gk-cost" class="v" style="color:#fbbf24;">0.00 €</div></div>
+        </div>
+
+        <div class="big-chart-box">
+          <canvas id="big-chart-canvas"></canvas>
+          <div id="big-chart-tooltip" class="chart-tooltip hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         COLONNE DROITE : PANNEAU LATÉRAL HIÉRARCHISÉ EN 3 ONGLETS
+         =================================================================== -->
+    <aside class="panel sidebar">
+      <div class="stabs">
+        <button id="stab-apps" class="stab active" onclick="switchTab('apps')">👨‍👩‍👧‍👦 Famille & App.</button>
+        <button id="stab-therm" class="stab" onclick="switchTab('therm')">🌡️ Therm. & DPE</button>
+        <button id="stab-energy" class="stab" onclick="switchTab('energy')">☀️ Solaire & €</button>
+      </div>
+
+      <!-- ==================== ONGLET 1 : FAMILLE & APPAREILS ==================== -->
+      <div id="tab-apps" class="stab-body">
+        <!-- Vie normale d'une famille -->
+        <div class="card" style="border-color:rgba(56,189,248,0.35);">
+          <div class="card-hd">
+            <span>👨‍👩‍👧‍👦 Simulation Vie de Famille</span>
+            <button id="btn-family-card" class="btn" style="padding:2px 9px;font-size:10.5px;" onclick="toggleFamilyMode()">OFF</button>
+          </div>
+          <div class="row">
+            <span class="ctrl-lbl">Adultes (1–6)</span>
+            <div class="stepper">
+              <button onclick="stepVal('adults', -1, 1, 6)">−</button>
+              <input id="inp-adults" type="number" min="1" max="6" value="2" onchange="setVal('adults', this.value, 1, 6)" />
+              <button onclick="stepVal('adults', 1, 1, 6)">+</button>
+            </div>
+          </div>
+          <div class="row">
+            <span class="ctrl-lbl">Enfants (0–8)</span>
+            <div class="stepper">
+              <button onclick="stepVal('children', -1, 0, 8)">−</button>
+              <input id="inp-children" type="number" min="0" max="8" value="2" onchange="setVal('children', this.value, 0, 8)" />
+              <button onclick="stepVal('children', 1, 0, 8)">+</button>
+            </div>
+          </div>
+          <div id="lbl-fam-activity" style="font-size:11px;color:var(--cyan);">Désactivée (contrôle manuel)</div>
+        </div>
+
+        <!-- Chauffe-eau 200L -->
+        <div class="card">
+          <div class="card-hd">
+            <span>🚿 Chauffe-eau 200L</span>
+            <button class="btn btn-cyan" style="padding:2px 7px;font-size:10.5px;" onclick="takeShower()">🚿 Douche (−5°C)</button>
+          </div>
+          <select id="sel-ecs-type" onchange="state.ecsType=this.value; state.projCacheKey=''; syncAll();">
+            <option value="elec">Électrique 2500 W (COP 1)</option>
+            <option value="thermo">Thermodynamique 700 W (COP 2.8)</option>
+            <option value="gas">Chaudière Gaz (ECS, rend. 95%)</option>
+            <option value="solar">Solaire Thermique + Appoint</option>
+          </select>
+          <div class="row">
+            <span class="ctrl-lbl">Pilotage ECS</span>
+            <select id="sel-ecs-pilot" onchange="state.ecsPilot=this.value; state.projCacheKey=''; syncAll();">
+              <option value="manual" selected>Permanent (Thermostat)</option>
+              <option value="hc">Heures Creuses (22h–06h)</option>
+              <option value="router">Routeur Surplus Solaire</option>
+            </select>
+          </div>
+          <div class="row">
+            <span class="ctrl-lbl">Consigne (10–90 °C)</span>
+            <div class="stepper">
+              <button class="big-step" onclick="stepVal('ecsTarget', -5, 10, 90)">−−</button>
+              <button onclick="stepVal('ecsTarget', -1, 10, 90)">−</button>
+              <input id="inp-ecsTarget" type="number" min="10" max="90" value="55" onchange="setVal('ecsTarget', this.value, 10, 90)" />
+              <button onclick="stepVal('ecsTarget', 1, 10, 90)">+</button>
+              <button class="big-step" onclick="stepVal('ecsTarget', 5, 10, 90)">++</button>
+            </div>
+          </div>
+          <div id="lbl-ecs-live" class="mono" style="font-size:11px;color:#e2e8f0;">55.0 °C (En veille 0 W)</div>
+          <div id="lbl-ecs-hint" style="font-size:10.5px;color:#34d399;">✅ Optimal (anti-légionelle & anti-calcaire)</div>
+        </div>
+
+        <!-- Cuisine & Électroménager -->
+        <div class="card">
+          <div class="card-hd"><span>🍳 Cuisine & Buanderie</span></div>
+          <div class="app-item">
+            <span style="font-weight:600;">Plaques Induction (C32)</span>
+            <select id="sel-hob" onchange="state.hobRings=Number(this.value); state.projCacheKey=''; syncAll();">
+              <option value="0" selected>0 feu (0 W)</option>
+              <option value="1">1 feu (1600 W)</option>
+              <option value="2">2 feux (3200 W)</option>
+              <option value="3">3 feux (5000 W)</option>
+              <option value="4">4 feux (7200 W)</option>
+            </select>
+          </div>
+          <div class="app-item"><span>🔥 Four (2500 W)</span><button id="btn-oven" class="btn" onclick="toggleBool('oven')">OFF</button></div>
+          <div class="app-item"><span>🍽️ Lave-vaisselle (1800 W)</span><button id="btn-dw" class="btn" onclick="toggleBool('dishwasher')">OFF</button></div>
+          <div class="app-item"><span>☕ Bouilloire (2200 W)</span><button id="btn-kettle" class="btn" onclick="toggleBool('kettle')">OFF</button></div>
+          <div class="app-item"><span>🧺 Lave-linge (2000 W)</span><button id="btn-washer" class="btn" onclick="toggleBool('washer')">OFF</button></div>
+          <div class="app-item"><span>🌀 Sèche-linge (2200 W)</span><button id="btn-dryer" class="btn" onclick="toggleBool('dryer')">OFF</button></div>
+        </div>
+
+        <!-- Mobilité VE / V2H, Piscine & Jacuzzi -->
+        <div class="card">
+          <div class="card-hd"><span>🚗 VE / V2H, Piscine & Jacuzzi</span></div>
+          <div class="app-item">
+            <span style="font-weight:600;">Borne VE (C32)</span>
+            <select id="sel-ev" onchange="state.evMode=this.value; state.projCacheKey=''; syncAll();">
+              <option value="off" selected>Désactivée (0 W)</option>
+              <option value="3700">3,7 kW</option>
+              <option value="7400">7,4 kW</option>
+            </select>
+          </div>
+          <div class="app-item">
+            <span style="font-size:11px;color:var(--text-muted);">Pilotage VE</span>
+            <select id="sel-ev-pilot" onchange="state.evPilot=this.value; state.projCacheKey=''; syncAll();">
+              <option value="manual" selected>Immédiat</option>
+              <option value="hc">Heures Creuses (22h–06h)</option>
+              <option value="router">Surplus Solaire Auto</option>
+            </select>
+          </div>
+          <div class="app-item" style="flex-direction:column;align-items:stretch;gap:6px;background:rgba(56,189,248,0.06);border-color:rgba(56,189,248,0.28);">
+            <div class="row">
+              <div>
+                <div style="font-weight:700;font-size:11.5px;color:#7dd3fc;">🚗 V2H Bidirectionnel (60 kWh)</div>
+                <div style="font-size:10px;color:var(--text-muted);">Alimente la maison (réserve mini 20%)</div>
+              </div>
+              <button id="btn-v2h" class="btn" style="padding:3px 9px;font-size:11px;" onclick="toggleV2h()">OFF</button>
+            </div>
+            <div class="row">
+              <span class="ctrl-lbl">Batterie VE (%)</span>
+              <div class="stepper">
+                <button class="big-step" onclick="stepVal('evSoc', -10, 0, 100)">−−</button>
+                <button onclick="stepVal('evSoc', -5, 0, 100)">−</button>
+                <input id="inp-evSoc" type="number" min="0" max="100" value="70" onchange="setVal('evSoc', this.value, 0, 100)" />
+                <button onclick="stepVal('evSoc', 5, 0, 100)">+</button>
+                <button class="big-step" onclick="stepVal('evSoc', 10, 0, 100)">++</button>
+              </div>
+            </div>
+            <div id="v2h-status-txt" class="mono" style="font-size:10.5px;color:var(--text-muted);">42.0 kWh stockés</div>
+          </div>
+
+          <div class="app-item"><span>🏊 Pompe Piscine (1500 W)</span><button id="btn-pool" class="btn" onclick="toggleBool('pool')">OFF</button></div>
+          <div class="app-item" style="flex-direction:column;align-items:stretch;gap:3px;">
+            <div class="row">
+              <span>♨️ Jacuzzi / Spa (38 °C)</span>
+              <button id="btn-spa" class="btn" onclick="toggleBool('jacuzzi')">OFF</button>
+            </div>
+            <div id="lbl-spa-live" class="mono" style="font-size:10px;color:var(--text-muted);">Désactivé (consigne fixe 38 °C)</div>
+          </div>
+        </div>
+
+        <!-- Talon & Multimédia -->
+        <div class="card">
+          <div class="card-hd"><span>💡 Talon & Multimédia</span></div>
+          <div class="app-item"><span>🧊 Réfrigérateur (cycles 12–120 W)</span><button id="btn-fridge" class="btn btn-cyan" onclick="toggleBool('fridge')">ON</button></div>
+          <div class="app-item"><span>📶 Box Internet / Wi-Fi (20 W)</span><button id="btn-box" class="btn btn-cyan" onclick="toggleBool('boxWifi')">ON</button></div>
+          <div class="app-item"><span>💨 VMC (45 W)</span><button id="btn-vmc" class="btn btn-cyan" onclick="toggleBool('vmc')">ON</button></div>
+          <div class="app-item"><span>📺 TV 4K (120 W)</span><button id="btn-tv" class="btn" onclick="toggleBool('tv')">OFF</button></div>
+          <div class="app-item"><span>💻 PC / Bureau (250 W)</span><button id="btn-pc" class="btn" onclick="toggleBool('pc')">OFF</button></div>
+          <div class="app-item"><span>💡 Éclairage LED (120 W)</span><button id="btn-led" class="btn" onclick="toggleBool('led')">OFF</button></div>
+        </div>
+      </div>
+
+      <!-- ==================== ONGLET 2 : THERMIQUE & DPE ==================== -->
+      <div id="tab-therm" class="stab-body hidden">
+        <div class="card">
+          <div class="card-hd"><span>🏠 Bâtiment & Isolation du Bâti</span></div>
+          <select id="sel-dpe" onchange="state.dpe=this.value; state.projCacheKey=''; syncAll();">
+            <option value="A">Isolation A — RE2020 très isolée (G = 0.35)</option>
+            <option value="B" selected>Isolation B — RT 2012 (G = 0.55)</option>
+            <option value="C">Isolation C — RT 2005 (G = 0.80)</option>
+            <option value="D">Isolation D — Années 90–2000 (G = 1.05)</option>
+            <option value="E">Isolation E — Années 80 (G = 1.35)</option>
+            <option value="F">Isolation F — Avant 1975 (G = 1.75)</option>
+            <option value="G">Isolation G — Passoire thermique (G = 2.20)</option>
+          </select>
+          <div class="row">
+            <span class="ctrl-lbl">Architecture</span>
+            <select id="sel-house-type" onchange="state.houseType=this.value; state.projCacheKey=''; syncAll();">
+              <option value="plain" selected>Plain-pied (k = 1.00)</option>
+              <option value="etage">1 Étage R+1 (compact, k = 0.87)</option>
+            </select>
+          </div>
+          <div class="row">
+            <span class="ctrl-lbl">Surface (m²)</span>
+            <div class="stepper">
+              <button class="big-step" onclick="stepVal('surface', -10, 30, 350)">−−</button>
+              <button onclick="stepVal('surface', -5, 30, 350)">−</button>
+              <input id="inp-surface" type="number" min="30" max="350" value="100" onchange="setVal('surface', this.value, 30, 350)" />
+              <button onclick="stepVal('surface', 5, 30, 350)">+</button>
+              <button class="big-step" onclick="stepVal('surface', 10, 30, 350)">++</button>
+            </div>
+          </div>
+          <div class="row">
+            <span class="ctrl-lbl">🪟 Fenêtre principale</span>
+            <button id="btn-win" class="btn" onclick="toggleWindow()">FERMÉE</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-hd"><span>🌡️ Températures & Couverture Nuageuse</span></div>
+          <div class="row">
+            <span class="ctrl-lbl">Consigne Int. (5–55 °C)</span>
+            <div class="stepper">
+              <button class="big-step" onclick="stepVal('tempTarget', -5, 5, 55)">−−</button>
+              <button onclick="stepVal('tempTarget', -1, 5, 55)">−</button>
+              <input id="inp-tempTarget" type="number" min="5" max="55" value="20" onchange="setVal('tempTarget', this.value, 5, 55)" />
+              <button onclick="stepVal('tempTarget', 1, 5, 55)">+</button>
+              <button class="big-step" onclick="stepVal('tempTarget', 5, 5, 55)">++</button>
+            </div>
+          </div>
+          <div class="row">
+            <label style="font-size:11px;color:var(--text-muted);display:flex;align-items:center;gap:5px;cursor:pointer;">
+              <input id="chk-auto-ext" type="checkbox" checked onchange="state.autoTemp=this.checked; syncAll();" />
+              T° Ext. Auto (saison)
+            </label>
+            <div class="stepper">
+              <button class="big-step" onclick="stepVal('tempExt', -5, -20, 55)">−−</button>
+              <button onclick="stepVal('tempExt', -1, -20, 55)">−</button>
+              <input id="inp-tempExt" type="number" min="-20" max="55" value="4" onchange="setVal('tempExt', this.value, -20, 55)" />
+              <button onclick="stepVal('tempExt', 1, -20, 55)">+</button>
+              <button class="big-step" onclick="stepVal('tempExt', 5, -20, 55)">++</button>
+            </div>
+          </div>
+          <div class="row">
+            <span class="ctrl-lbl">☁ Nuages (%)</span>
+            <div class="stepper">
+              <button class="big-step" onclick="stepVal('clouds', -10, 0, 100)">−−</button>
+              <button onclick="stepVal('clouds', -5, 0, 100)">−</button>
+              <input id="inp-clouds" type="number" min="0" max="100" value="45" onchange="setVal('clouds', this.value, 0, 100)" />
+              <button onclick="stepVal('clouds', 5, 0, 100)">+</button>
+              <button class="big-step" onclick="stepVal('clouds', 10, 0, 100)">++</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-hd"><span>🔥 Chauffage & ❄ Climatisation</span></div>
+          <select id="sel-heat" onchange="state.heatType=this.value; state.projCacheKey=''; syncAll();">
+            <option value="off">Chauffage Désactivé</option>
+            <option value="elec">Convecteurs électriques (COP 1.0)</option>
+            <option value="pac" selected>PAC Air-Eau (COP dynamique T°ext)</option>
+            <option value="gas">Chaudière Gaz condensation (98%)</option>
+            <option value="pellet">Poêle à granulés (80 W élec)</option>
+          </select>
+          <div class="app-item">
+            <div>
+              <div style="font-weight:600;">❄ Climatisation (Split)</div>
+              <div class="mono" style="font-size:10px;color:var(--text-muted);">Active si T_int &gt; cons. + 0.8 °C</div>
+            </div>
+            <button id="btn-ac" class="btn btn-cyan" onclick="toggleBool('acOn')">ON</button>
+          </div>
+          <div style="background:var(--bg-input);border:1px solid var(--border);border-radius:8px;padding:7px;font-size:11px;display:flex;flex-direction:column;gap:3px;">
+            <div class="row"><span style="color:var(--text-muted);">Pertes/Apports enveloppe</span><span id="tel-env" class="mono">0 W</span></div>
+            <div class="row"><span style="color:var(--text-muted);">Échange fenêtre</span><span id="tel-win" class="mono">0 W</span></div>
+            <div class="row"><span style="color:var(--text-muted);">Apports solaires passifs</span><span id="tel-solgain" class="mono" style="color:var(--amber);">0 W</span></div>
+            <div class="row"><span style="color:var(--text-muted);">Rendement / Combustible</span><span id="tel-cop" class="mono" style="color:var(--green);">—</span></div>
+          </div>
+        </div>
+
+        <!-- Vrai DPE Officiel Calculé -->
+        <div class="card" style="border-color:rgba(16,185,129,0.4);">
+          <div class="card-hd">
+            <span>🏷️ DPE Officiel Calculé (5 usages)</span>
+            <select id="sel-dpe-rule" style="font-size:10px;padding:2px 5px;" onchange="state.dpeRule=this.value; state.projCacheKey=''; syncAll();">
+              <option value="2026" selected>Règle 2026 (Élec ×1.9)</option>
+              <option value="2027">Règle 2027 (Élec ×1.7)</option>
+            </select>
+          </div>
+          <div class="dpe-grid">
+            <div class="dpe-box">
+              <div class="row">
+                <span style="font-size:10px;color:var(--text-muted);font-weight:700;">DPE FINAL</span>
+                <span id="dpe-badge-final" class="dpe-letter-big" style="background:#52b153;">B</span>
+              </div>
+              <div id="dpe-ep-txt" class="mono" style="font-size:11px;font-weight:700;color:#fff;">0 kWh_ep/m²/an</div>
+              <div id="dpe-ep-bars" style="display:flex;flex-direction:column;gap:2px;margin-top:2px;"></div>
+            </div>
+            <div class="dpe-box">
+              <div class="row">
+                <span style="font-size:10px;color:var(--text-muted);font-weight:700;">CLIMAT (GES)</span>
+                <span id="dpe-badge-ges" class="dpe-letter-big" style="background:#009c6d;">A</span>
+              </div>
+              <div id="dpe-ges-txt" class="mono" style="font-size:11px;font-weight:700;color:#fff;">0.0 kgCO₂/m²/an</div>
+              <div id="dpe-ges-bars" style="display:flex;flex-direction:column;gap:2px;margin-top:2px;"></div>
+            </div>
+          </div>
+          <div id="dpe-limit-note" style="font-size:10.5px;color:var(--text-muted);">Critère limitant : Énergie Primaire</div>
+        </div>
+      </div>
+
+      <!-- ==================== ONGLET 3 : SOLAIRE, SMART GRID & € ==================== -->
+      <div id="tab-energy" class="stab-body hidden">
+        <div class="card">
+          <div class="card-hd"><span>☀️ SunPower, Enphase IQ 5P & Linky</span></div>
+          <div class="row">
+            <span class="ctrl-lbl">Panneaux 430 Wc (0–40)</span>
+            <div class="stepper">
+              <button class="big-step" onclick="stepVal('panels', -5, 0, 40)">−−</button>
+              <button onclick="stepVal('panels', -1, 0, 40)">−</button>
+              <input id="inp-panels" type="number" min="0" max="40" value="4" onchange="setVal('panels', this.value, 0, 40)" />
+              <button onclick="stepVal('panels', 1, 0, 40)">+</button>
+              <button class="big-step" onclick="stepVal('panels', 5, 0, 40)">++</button>
+            </div>
+          </div>
+          <div class="row">
+            <span class="ctrl-lbl">Orientation du toit</span>
+            <select id="sel-orient" onchange="state.roofOrient=this.value; state.projCacheKey=''; syncAll();">
+              <option value="south" selected>Plein Sud (pic midi)</option>
+              <option value="ew">Est-Ouest (matin & soir)</option>
+              <option value="flat">Toit plat (10°)</option>
+            </select>
+          </div>
+          <div class="row">
+            <span class="ctrl-lbl">Batteries IQ 5P (0–6)</span>
+            <div class="stepper">
+              <button onclick="stepVal('batteries', -1, 0, 6)">−</button>
+              <input id="inp-batteries" type="number" min="0" max="6" value="0" onchange="setVal('batteries', this.value, 0, 6)" />
+              <button onclick="stepVal('batteries', 1, 0, 6)">+</button>
+            </div>
+          </div>
+          <div class="row">
+            <span class="ctrl-lbl">Stock batterie (% / kWh)</span>
+            <div style="display:flex;gap:4px;align-items:center;">
+              <input id="inp-batSoc" type="number" min="0" max="100" value="50" style="width:46px;text-align:center;" onchange="setVal('batSoc', this.value, 0, 100)" />
+              <span class="ctrl-lbl">%</span>
+              <input id="inp-batKwh" type="number" step="0.5" min="0" max="30" value="0.0" style="width:52px;text-align:center;" onchange="setBatKwh(this.value)" />
+              <span class="ctrl-lbl">kWh</span>
+            </div>
+          </div>
+          <div class="row">
+            <span class="ctrl-lbl">Puissance Linky</span>
+            <select id="sel-kva" onchange="state.linkyKva=Number(this.value); state.projCacheKey=''; syncAll();">
+              <option value="3">3 kVA (15 A)</option>
+              <option value="6" selected>6 kVA (30 A)</option>
+              <option value="9">9 kVA (45 A)</option>
+              <option value="12">12 kVA (60 A)</option>
+              <option value="15">15 kVA (75 A)</option>
+              <option value="18">18 kVA (90 A)</option>
+              <option value="36">36 kVA (Tri)</option>
+            </select>
+          </div>
+          <button id="btn-backup" class="btn btn-amber" style="width:100%;" onclick="toggleBackup()">⚡ Coupure Réseau ENEDIS (Mode Backup)</button>
+        </div>
+
+        <!-- Smart Grid : Tempo, Arbitrage HC & Délesteur -->
+        <div class="card" style="border-color:rgba(56,189,248,0.38);">
+          <div class="card-hd">
+            <span>🧠 Smart Grid : Tempo & Délesteur</span>
+            <span id="lbl-live-price" class="mono" style="font-size:10.5px;color:#fbbf24;">0.202 €/kWh</span>
+          </div>
+          <div class="row">
+            <span class="ctrl-lbl">Offre Tarifaire</span>
+            <select id="sel-tariff-smart" onchange="setTariffSmart(this.value)">
+              <option value="base" selected>Tarif Base (Fixe)</option>
+              <option value="hphc">Heures Pleines / Creuses</option>
+              <option value="tempo">EDF Tempo (Bleu/Blanc/Rouge)</option>
+            </select>
+          </div>
+          <div id="box-tempo-days" class="tempo-pills hidden">
+            <button id="tbtn-blue" class="tempo-btn" onclick="setTempoColor('blue')">🔵 Bleu<br /><span style="font-size:9px;opacity:0.85;">0.13 / 0.16€</span></button>
+            <button id="tbtn-white" class="tempo-btn" onclick="setTempoColor('white')">⚪ Blanc<br /><span style="font-size:9px;opacity:0.85;">0.14 / 0.18€</span></button>
+            <button id="tbtn-red" class="tempo-btn" onclick="setTempoColor('red')">🔴 Rouge<br /><span style="font-size:9px;opacity:0.85;">0.15 / 0.66€</span></button>
+          </div>
+          <div class="app-item">
+            <div>
+              <div style="font-weight:600;font-size:11.5px;">🔋 Arbitrage Batterie (HC → HP)</div>
+              <div style="font-size:10px;color:var(--text-muted);">Charge depuis Linky 22h–06h</div>
+            </div>
+            <button id="btn-bat-hc" class="btn" style="padding:3px 9px;font-size:11px;" onclick="toggleBatGridHC()">OFF</button>
+          </div>
+          <div class="app-item">
+            <div>
+              <div style="font-weight:600;font-size:11.5px;">🛡️ Délesteur Auto (Seuil 88%)</div>
+              <div style="font-size:10px;color:var(--text-muted);">Coupe VE → Piscine → Spa → ECS → Chauff.</div>
+            </div>
+            <button id="btn-shedder" class="btn" style="padding:3px 9px;font-size:11px;" onclick="toggleShedder()">OFF</button>
+          </div>
+          <div id="shed-status-txt" class="shed-badge">Délesteur inactif — Risque de disjonction Linky</div>
+        </div>
+
+        <!-- Bilan Énergétique & Facture Nette -->
+        <div class="card">
+          <div class="card-hd">
+            <span>📊 Bilan Énergétique & Facture</span>
+            <button class="btn" style="padding:2px 6px;font-size:10px;" onclick="resetDaily()">Reset cumul</button>
+          </div>
+          <div class="pill-switch" style="width:100%;">
+            <button id="bp-day" class="pill-btn active" style="flex:1;" onclick="setBilanPeriod('day')">Jour</button>
+            <button id="bp-month" class="pill-btn" style="flex:1;" onclick="setBilanPeriod('month')">Mois</button>
+            <button id="bp-year" class="pill-btn" style="flex:1;" onclick="setBilanPeriod('year')">Année</button>
+          </div>
+          <select id="sel-bilan-mode" style="width:100%;font-size:11px;" onchange="state.bilanMode=this.value; renderSidebar();">
+            <option value="proj" selected>📐 Projection complète (Jour / Mois / 365j)</option>
+            <option value="sim">⏱ Cumul simulé en direct (au fil des jours)</option>
+          </select>
+          <div id="b-scope-lbl" style="font-size:10.5px;color:var(--cyan);font-family:var(--font-mono);">Projection 24h · 01/01/2026</div>
+          <div class="kpi-grid-2">
+            <div class="mini-kpi"><div class="l">Autoconsommation</div><div id="b-auto" class="v" style="color:var(--cyan);">0 %</div></div>
+            <div class="mini-kpi"><div class="l">Autonomie</div><div id="b-auton" class="v" style="color:var(--green);">0 %</div></div>
+            <div class="mini-kpi"><div class="l">☀ Solaire</div><div id="b-sol" class="v" style="color:#38bdf8;">0.0 kWh</div></div>
+            <div class="mini-kpi"><div class="l">⚡ Conso Élec</div><div id="b-load" class="v" style="color:#f59e0b;">0.0 kWh</div></div>
+            <div class="mini-kpi"><div class="l">🔌 Import Linky</div><div id="b-imp" class="v" style="color:#f59e0b;">0.0 kWh</div></div>
+            <div class="mini-kpi"><div class="l">🔌 Export / Revente</div><div id="b-exp" class="v" style="color:#a3e635;">0.0 kWh</div></div>
+            <div class="mini-kpi" id="box-b-fuel" style="grid-column:span 2;display:none;">
+              <div id="b-fuel-lbl" class="l">🔥 Combustible</div>
+              <div id="b-fuel-val" class="v" style="color:#fb923c;">0</div>
+            </div>
+            <div class="mini-kpi" style="grid-column:span 2;">
+              <div class="l">💶 Facture Nette (Élec + Abon. + Gaz/Granulés − OA)</div>
+              <div id="b-cost" class="v" style="color:#fbbf24;">0.00 €</div>
+              <div id="b-cost-detail" style="font-size:9.5px;color:var(--text-muted);margin-top:2px;"></div>
+            </div>
+          </div>
+          <button class="btn btn-cyan" style="width:100%;" onclick="setChartMode('year'); switchView('chart');">📅 Ouvrir le graphique 12 Mois</button>
+        </div>
+
+        <!-- Tarifs & Rentabilité Solaire -->
+        <div class="card">
+          <div class="card-hd"><span>💰 Tarifs & Rentabilité Solaire</span></div>
+          <div class="row">
+            <span class="ctrl-lbl">Revente surplus (€/kWh)</span>
+            <input id="inp-sellPrice" type="number" step="0.01" min="0" max="0.50" value="0.04" style="width:68px;text-align:right;font-family:var(--font-mono);" onchange="setFloatVal('sellPrice', this.value, 0, 0.5)" />
+          </div>
+          <div class="row">
+            <span class="ctrl-lbl">Prix Gaz (€/kWh)</span>
+            <input id="inp-gasPrice" type="number" step="0.01" min="0.03" max="0.50" value="0.11" style="width:68px;text-align:right;font-family:var(--font-mono);" onchange="setFloatVal('gasPrice', this.value, 0.03, 0.5)" />
+          </div>
+          <div class="row">
+            <span class="ctrl-lbl">Granulés (€/kg · 15kg = <span id="lbl-bag-eur">6.0€</span>)</span>
+            <input id="inp-pelletPrice" type="number" step="0.02" min="0.10" max="1.50" value="0.40" style="width:68px;text-align:right;font-family:var(--font-mono);" onchange="setFloatVal('pelletPrice', this.value, 0.1, 1.5)" />
+          </div>
+          <div class="row" style="border-top:1px solid var(--border);padding-top:6px;">
+            <span class="ctrl-lbl">Coût PV (€/panneau)</span>
+            <input id="inp-pvCost" type="number" step="50" min="0" max="3000" value="500" style="width:68px;text-align:right;font-family:var(--font-mono);" onchange="setFloatVal('pvUnitCost', this.value, 0, 3000)" />
+          </div>
+          <div class="row">
+            <span class="ctrl-lbl">Coût Bat. IQ 5P (€/u)</span>
+            <input id="inp-batCost" type="number" step="100" min="0" max="10000" value="3500" style="width:68px;text-align:right;font-family:var(--font-mono);" onchange="setFloatVal('batUnitCost', this.value, 0, 10000)" />
+          </div>
+          <div class="kpi-grid-2">
+            <div class="mini-kpi"><div class="l">Investissement</div><div id="roi-capex" class="v" style="color:#e2e8f0;">2 000 €</div></div>
+            <div class="mini-kpi"><div class="l">Économie / an</div><div id="roi-save" class="v" style="color:var(--green);">+0 €/an</div></div>
+            <div class="mini-kpi" style="grid-column:span 2;"><div class="l">⏳ Amortissement estimé (vs 0 PV / 0 Bat.)</div><div id="roi-years" class="v" style="color:var(--cyan);">—</div></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Chargement ordonné des modules JavaScript -->
+  <script src="js/config.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/physics.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
