@@ -1,10 +1,8 @@
 /* ==========================================================================
-   HéliHome V6.1 — Maison-Simulateur
+   HéliHome V6.2.1 — Maison-Simulateur
    Contrôleur d'interface : rendu SVG animé (flux par couleur/puissance),
    tableau électrique NF C 15-100 + Délesteur, panneau latéral & actions
    ========================================================================== */
-
-/* ---------- Utilitaires de mise à jour DOM & SVG ---------- */
 
 function setElText(id, txt) {
   const el = document.getElementById(id);
@@ -21,10 +19,6 @@ function setAttr(id, attr, val) {
   if (el) el.setAttribute(attr, val);
 }
 
-/**
- * Configure un câble SVG animé : couleur, vitesse proportionnelle à la puissance,
- * inversion éventuelle du sens de circulation et pulsation rouge en surcharge.
- */
 function styleCable(id, watts, color, reverse, isDanger) {
   const el = document.getElementById(id);
   if (!el) return;
@@ -54,7 +48,6 @@ window.renderHouseSvg = function () {
   const C = window.CONFIG.fluxColors;
 
   try {
-    // 1. Ciel dynamique & position du soleil selon la hauteur solaire
     const alt = L.sunAlt;
     const isDay = alt > 0;
     const skyTop = alt > 18 ? '#0b3c6e' : (alt > 0 ? '#1e293b' : '#050914');
@@ -76,12 +69,11 @@ window.renderHouseSvg = function () {
     }
     setAttr('svg-clouds', 'opacity', (s.clouds / 100).toFixed(2));
 
-    // HUD Météo & Localisation
     const cityObj = window.CONFIG.cities[s.city] || window.CONFIG.cities.pont_audemer;
     setElText('svg-city-lbl', `${cityObj.name.toUpperCase()} · ${cityObj.lat.toFixed(2)}°N`);
     setElText('svg-weather-lbl', `${s.tempExt.toFixed(1)}°C · ${isDay ? `☀ ${Math.round(alt)}°` : '🌙 Nuit'} · ☁ ${s.clouds}%${s.dynamicWeather ? ' 🌦️' : ''}`);
 
-    // 2. Teinte thermique intérieure de la maison selon T_int
+    // Teinte thermique intérieure selon T_int
     let tint = 'rgba(15, 23, 42, 0.25)';
     if (s.tempInt < 16) tint = 'rgba(56, 189, 248, 0.16)';
     else if (s.tempInt < 18.5) tint = 'rgba(56, 189, 248, 0.08)';
@@ -89,7 +81,7 @@ window.renderHouseSvg = function () {
     else if (s.tempInt > 25) tint = 'rgba(245, 158, 11, 0.14)';
     setAttr('house-thermal-tint', 'fill', tint);
 
-    // 3. Panneaux solaires dynamiques sur le toit (jusqu'à 40)
+    // Panneaux solaires dynamiques sur le toit (0 à 40)
     const pvLayer = document.getElementById('svg-panels-layer');
     if (pvLayer) {
       const count = Math.min(40, Math.max(0, s.panels));
@@ -114,7 +106,7 @@ window.renderHouseSvg = function () {
     setElText('svg-pv-title', `SUNPOWER ${s.panels} × 430 Wc (${orientTag})`);
     setElText('svg-pv-w', `${L.solarW} W`);
 
-    // 4. Compteur Linky (gauche)
+    // Compteur Linky
     const maxVa = s.linkyKva * 1000;
     const gridAbs = Math.abs(L.gridW);
     const linkyRatio = maxVa > 0 ? Math.min(1, Math.max(0, L.gridW) / maxVa) : 0;
@@ -141,7 +133,7 @@ window.renderHouseSvg = function () {
     setAttr('svg-linky-bar', 'width', (76 * linkyRatio).toFixed(1));
     setAttr('svg-linky-bar', 'fill', linkyDanger ? C.danger : (L.gridW < 0 ? C.export : C.import));
 
-    // 5. Enphase IQ Controller & Batteries IQ 5P
+    // Enphase IQ Controller & Batteries IQ 5P
     let iqState = 'VEILLE';
     if (!window.isEnergized()) iqState = 'HORS TENSION';
     else if (s.offGrid) iqState = 'MODE BACKUP';
@@ -164,22 +156,18 @@ window.renderHouseSvg = function () {
 
     const batH = s.batteries > 0 ? Math.max(2, (s.batSoc / 100) * 52) : 0;
     setAttr('svg-bat-fill', 'height', batH.toFixed(1));
-    setAttr('svg-bat-fill', 'y', (346 + (52 - batH)).toFixed(1));
+    setAttr('svg-bat-fill', 'y', (109 + (52 - batH)).toFixed(1));
     setAttr('svg-bat-fill', 'fill', L.batW > 0 ? C.batCharge : (L.batW < 0 ? C.batDischarge : '#38bdf8'));
 
-    // 6. CÂBLES ANIMÉS PAR NATURE ET SENS DU FLUX
-    // Câble Toit -> Enphase IQ (Cyan)
+    // CÂBLES ANIMÉS PAR NATURE ET SENS DU FLUX
     styleCable('wire-pv-iq', L.solarW, C.solar, false, false);
 
-    // Câble Enphase IQ <-> Batterie (Émeraude en charge, Violet en décharge inversée)
     const batSat = s.batteries > 0 && Math.abs(L.batW) >= s.batteries * 3800;
     styleCable('wire-iq-bat', L.batW, L.batW >= 0 ? C.batCharge : C.batDischarge, L.batW < 0, batSat);
 
-    // Câble Linky <-> Enphase IQ (Vert lime en export inversé, Ambre en import, Rouge pulsant en danger)
     const gridExport = L.gridW < -15;
     styleCable('wire-linky-iq', s.offGrid ? 0 : L.gridW, gridExport ? C.export : C.import, gridExport, linkyDanger);
 
-    // Câble Enphase IQ -> Maison (Couleur reflétant la source dominante)
     let busCol = C.solar;
     if (linkyDanger) busCol = C.danger;
     else if (L.gridW > 20 && L.solarW < 20 && L.batW >= 0 && L.v2hW <= 0) busCol = C.import;
@@ -188,14 +176,14 @@ window.renderHouseSvg = function () {
     else if (L.gridW > 20) busCol = C.import;
     styleCable('wire-iq-house', L.loadW, busCol, false, linkyDanger);
 
-    // Câble Maison <-> Borne VE / V2H
     const evChgW = (L.brkW && L.brkW.b_ev) || 0;
     if (L.v2hW > 20) {
       styleCable('wire-house-ev', L.v2hW, C.v2h, true, false);
     } else {
       styleCable('wire-house-ev', evChgW, L.gridW > 20 ? C.import : C.solar, false, false);
     }
-    // 7. Bandeau intérieur Maison (T° int, Consigne Éco/Confort, DPE dynamique, Flags)
+
+    // Bandeau intérieur Maison
     const effT = window.getEffectiveTargetTemp(s.minutes);
     setElText('svg-int-txt', `Int: ${s.tempInt.toFixed(1)}°C (cons. ${effT.target}°C${effT.isEco ? ' ÉCO' : ''})`);
     const dpeL = s.annualProj.dpeRes ? s.annualProj.dpeRes.letter : s.dpe;
@@ -209,8 +197,7 @@ window.renderHouseSvg = function () {
     setElText('svg-hvac-txt', flags.length ? flags.join(' · ') : `HVAC: ${L.heatW + L.acW} W`);
     setAttr('svg-r1-line', 'opacity', s.houseType === 'etage' ? '1' : '0');
 
-    // 8. Appareils cliquables & Animations thermiques
-    // Plaques induction (4 feux)
+    // Cuisine
     const hobW = (L.brkW && L.brkW.b_hob) || 0;
     setAttr('n-hob-box', 'stroke', hobW > 0 ? '#ef4444' : '#334155');
     setElText('n-hob-w', `${s.hobRings} feu${s.hobRings > 1 ? 'x' : ''} · ${hobW} W`);
@@ -220,7 +207,6 @@ window.renderHouseSvg = function () {
       setAttr(`hob-r${i}`, 'fill', active ? 'rgba(239,68,68,0.35)' : 'none');
     }
 
-    // Four, Frigo, Lave-vaisselle, Bouilloire
     const ovenW = (L.brkW && L.brkW.b_oven) || 0;
     setAttr('n-oven-box', 'stroke', ovenW > 0 ? '#f97316' : '#334155');
     setElText('n-oven-st', ovenW > 0 ? 'Chauffe' : 'Éteint');
@@ -237,7 +223,7 @@ window.renderHouseSvg = function () {
     setAttr('n-kettle-box', 'stroke', ketW > 0 ? '#f59e0b' : '#334155');
     setElText('n-kettle-w', `${ketW} W`);
 
-    // Chauffage (flamme gaz bleue / flamme granulés orange / ondes de chaleur)
+    // Chauffage & Clim
     const hOn = L.heatW > 0 || L.heatThW > 0;
     setAttr('plume-heat', 'opacity', hOn ? '1' : '0');
     setAttr('heat-body', 'fill', hOn ? (s.heatType === 'gas' ? '#1d4ed8' : '#ea580c') : '#334155');
@@ -249,7 +235,6 @@ window.renderHouseSvg = function () {
     setAttr('n-heat-box', 'stroke', hOn ? (s.heatType === 'gas' ? '#38bdf8' : '#fb923c') : '#334155');
     setElText('n-heat-w', (s.heatType === 'gas' && L.heatThW > 0) ? `${L.heatW}W+Gaz` : `${L.heatW} W`);
 
-    // Climatisation
     setAttr('n-ac-box', 'stroke', L.acW > 0 ? '#38bdf8' : '#334155');
     setAttr('plume-ac', 'opacity', L.acW > 0 ? '1' : '0');
     setElText('n-ac-w', `❄ ${L.acW} W`);
@@ -269,13 +254,20 @@ window.renderHouseSvg = function () {
     setElText('n-led-w', `${ledW} W`);
     setElText('n-base-w', `${baseW} W`);
 
-    // Buanderie : Ballon ECS, Lave-linge, Sèche-linge
+    // Buanderie : Ballon ECS 200L, Lave-linge, Sèche-linge
     setAttr('n-ecs-box', 'stroke', L.ecsW > 0 ? '#f97316' : '#334155');
     setElText('n-ecs-t', `${Math.round(s.ecsTemp)}°C ${L.ecsW > 0 ? '🔥' : '✓'}`);
     setElText('n-ecs-w', `${L.ecsW} W`);
+
     const washW = (L.brkW && L.brkW.b_wash) || 0;
+    setAttr('n-wash-box', 'stroke', washW > 0 ? '#38bdf8' : '#334155');
+    setElText('n-wash-w', `${washW} W`);
+
     const dryW = (L.brkW && L.brkW.b_dry) || 0;
-    // Fenêtre cliquable, Volets roulants animés & flux thermique entrant/sortant
+    setAttr('n-dry-box', 'stroke', dryW > 0 ? '#f59e0b' : '#334155');
+    setElText('n-dry-w', `${dryW} W`);
+
+    // Fenêtre + Volets roulants animés + flux air chaud/froid
     setAttr('svg-win-rect', 'fill', s.windowOpen ? 'rgba(56,189,248,0.22)' : '#0f172a');
     setAttr('svg-win-rect', 'stroke', s.windowOpen ? '#38bdf8' : '#64748b');
 
@@ -324,7 +316,6 @@ window.renderDinPanel = function () {
   const s = window.state;
   const L = s.live;
 
-  // Module Délesteur Rail DIN
   const shedBar = document.getElementById('din-shedder-module');
   if (shedBar) {
     const list = L.shedList || [];
@@ -348,7 +339,6 @@ window.renderDinPanel = function () {
     `;
   }
 
-  // Disjoncteur de branchement AGCP
   const agcpEl = document.getElementById('din-agcp-status');
   if (agcpEl) {
     const amps = (Math.abs(L.gridW) / 230).toFixed(1);
@@ -364,7 +354,6 @@ window.renderDinPanel = function () {
     `;
   }
 
-  // Rangées NF C 15-100 (0 = Production Enphase, 1..3 = Différentiels 30 mA)
   const container = document.getElementById('din-rails-container');
   if (!container) return;
 
@@ -468,7 +457,6 @@ window.renderSidebar = function () {
   const s = window.state;
   const L = s.live;
 
-  // Barre supérieure (Horloge, date, ville, vitesse, bouton famille)
   setElText('clock-display', window.formatClock(s.minutes));
   setElVal('rng-time', Math.floor(s.minutes));
   setElVal('inp-date', s.dateStr);
@@ -483,7 +471,6 @@ window.renderSidebar = function () {
     btnFamTop.textContent = s.familyMode ? `👨‍👩‍👧‍👦 Famille (${s.adults}A+${s.children}E)` : '👨‍👩‍👧‍👦 Vie normale';
   }
 
-  // Bannière d'alerte Disjonction / Pic de démarrage à froid
   const ab = document.getElementById('alert-banner');
   if (ab) {
     if (s.linkyTripped) {
@@ -501,7 +488,7 @@ window.renderSidebar = function () {
     }
   }
 
-  // --- ONGLET 1 : FAMILLE & APPAREILS ---
+  // Onglet 1 : Famille & Appareils
   const bFam = document.getElementById('btn-family-card');
   if (bFam) {
     bFam.textContent = s.familyMode ? 'ACTIVE' : 'OFF';
@@ -511,7 +498,6 @@ window.renderSidebar = function () {
   setElVal('inp-children', s.children);
   setElText('lbl-fam-activity', s.familyMode ? s.familyActivity : 'Désactivée (contrôle manuel)');
 
-  // ECS 200L
   setElVal('sel-ecs-type', s.ecsType);
   setElVal('sel-ecs-pilot', s.ecsPilot);
   setElVal('inp-ecsTarget', s.ecsTarget);
@@ -523,7 +509,6 @@ window.renderSidebar = function () {
     else { ecsHint.textContent = '⚠ Accélère l’entartrage (> 58°C)'; ecsHint.style.color = '#fbbf24'; }
   }
 
-  // Plaques & appareils booléens
   setElVal('sel-hob', s.hobRings);
   const toggles = [
     ['oven', 'btn-oven'], ['dishwasher', 'btn-dw'], ['kettle', 'btn-kettle'],
@@ -539,7 +524,6 @@ window.renderSidebar = function () {
     btn.className = `btn ${s[key] ? 'btn-cyan' : ''}`;
   });
 
-  // Borne VE & V2H
   setElVal('sel-ev', s.evMode);
   setElVal('sel-ev-pilot', s.evPilot);
   const bV2h = document.getElementById('btn-v2h');
@@ -565,7 +549,7 @@ window.renderSidebar = function () {
   setElText('lbl-spa-live', s.jacuzzi ? `${s.spaTemp.toFixed(1)} °C · ${L.spaW} W` : 'Désactivé (consigne fixe 38 °C)');
   setElText('lbl-vmc-item', s.vmcType === 'df' ? '💨 VMC Double Flux (75 W · récup. 80%)' : '💨 VMC Simple Flux (45 W)');
 
-  // --- ONGLET 2 : THERMIQUE & DPE ---
+  // Onglet 2 : Thermique & DPE
   setElVal('sel-dpe', s.dpe);
   setElVal('sel-house-type', s.houseType);
   setElVal('inp-surface', s.surface);
@@ -613,7 +597,7 @@ window.renderSidebar = function () {
 
   window.renderDpeWidget();
 
-  // --- ONGLET 3 : SOLAIRE, SMART GRID, BILAN & ROI ---
+  // Onglet 3 : Solaire, Smart Grid & €
   setElVal('inp-panels', s.panels);
   setElVal('sel-orient', s.roofOrient);
   setElVal('inp-batteries', s.batteries);
@@ -627,7 +611,6 @@ window.renderSidebar = function () {
     bk.className = s.offGrid ? 'btn btn-red' : 'btn btn-amber';
   }
 
-  // Smart Grid : Tempo, Arbitrage HC & Délesteur
   setElVal('sel-tariff-smart', s.tariff);
   const curPrice = window.getSmartPrice(s.minutes);
   const hcTag = window.isHcHour(s.minutes) ? 'HC' : 'HP';
@@ -671,7 +654,6 @@ window.renderSidebar = function () {
     }
   }
 
-  // Bilan Énergétique & Facture Nette (Jour / Mois / Année)
   ['day', 'month', 'year'].forEach(p => {
     const el = document.getElementById(`bp-${p}`);
     if (el) el.classList.toggle('active', s.bilanPeriod === p);
@@ -741,7 +723,6 @@ window.renderSidebar = function () {
     + (brk.gasCost + brk.pelletCost > 0.01 ? ` · Combust. ${(brk.gasCost + brk.pelletCost).toFixed(dFmt)}€` : '')
     + (brk.expRev > 0.01 ? ` · OA −${brk.expRev.toFixed(dFmt)}€` : ''));
 
-  // Tarifs & Rentabilité Solaire (ROI)
   setElVal('inp-sellPrice', s.sellPrice);
   setElVal('inp-gasPrice', s.gasPrice);
   setElVal('inp-pelletPrice', s.pelletPrice);
@@ -762,13 +743,13 @@ window.renderSidebar = function () {
 /* ---------- 5. Synchronisation globale ---------- */
 
 window.syncAll = function () {
-  window.stepPhysics(0);
-  window.compute24hSeries();
+  if (typeof window.stepPhysics === 'function') window.stepPhysics(0);
+  if (typeof window.compute24hSeries === 'function') window.compute24hSeries();
   window.renderHouseSvg();
   window.renderSidebar();
   window.renderDinPanel();
-  window.drawMiniChart();
-  if (window.state.view === 'chart') window.drawBigChart();
+  if (typeof window.drawMiniChart === 'function') window.drawMiniChart();
+  if (window.state.view === 'chart' && typeof window.drawBigChart === 'function') window.drawBigChart();
 };
 
 /* ---------- 6. Actions & Interactions utilisateur ---------- */
@@ -780,11 +761,11 @@ window.switchView = function (v) {
     document.getElementById(`vtab-${id}`)?.classList.toggle('active', id === v);
   });
   if (v === 'chart') {
-    window.compute24hSeries();
-    window.drawBigChart();
+    if (typeof window.compute24hSeries === 'function') window.compute24hSeries();
+    if (typeof window.drawBigChart === 'function') window.drawBigChart();
   } else if (v === 'panel') {
     window.renderDinPanel();
-  } else {
+  } else if (typeof window.drawMiniChart === 'function') {
     window.drawMiniChart();
   }
 };
@@ -802,7 +783,7 @@ window.toggleMiniChart = function () {
   s.miniChartOpen = !s.miniChartOpen;
   document.getElementById('mini-chart-body')?.classList.toggle('hidden', !s.miniChartOpen);
   setElText('btn-toggle-mini', s.miniChartOpen ? '▾ Réduire' : '▸ Afficher le graphique');
-  if (s.miniChartOpen) window.drawMiniChart();
+  if (s.miniChartOpen && typeof window.drawMiniChart === 'function') window.drawMiniChart();
 };
 
 window.setChartMode = function (mode) {
@@ -812,8 +793,8 @@ window.setChartMode = function (mode) {
   document.getElementById('cm-year')?.classList.toggle('active', mode === 'year');
   document.getElementById('chart-24h-checks')?.classList.toggle('hidden', mode !== '24h');
   document.getElementById('big-chart-tooltip')?.classList.add('hidden');
-  window.updateChartKpis();
-  window.drawBigChart();
+  if (typeof window.updateChartKpis === 'function') window.updateChartKpis();
+  if (typeof window.drawBigChart === 'function') window.drawBigChart();
 };
 
 window.setBilanPeriod = function (p) {
@@ -932,7 +913,6 @@ window.toggleV2h = function () {
 window.toggleWindow = function () {
   const s = window.state;
   s.windowOpen = !s.windowOpen;
-  // Ouvrir la fenêtre relève automatiquement les volets roulants
   if (s.windowOpen) s.shuttersClosed = false;
   s.projCacheKey = '';
   window.syncAll();
@@ -941,7 +921,6 @@ window.toggleWindow = function () {
 window.toggleShutters = function () {
   const s = window.state;
   s.shuttersClosed = !s.shuttersClosed;
-  // Fermer les volets ferme aussi la fenêtre
   if (s.shuttersClosed) s.windowOpen = false;
   s.projCacheKey = '';
   window.syncAll();
@@ -1010,7 +989,7 @@ window.resetTrips = function () {
   s.agcpOn = true;
   s.overloadSec = 0;
   s.lastTripReason = '';
-  if (wasTripped) s.inrushSec = 2.0; // Pic de redémarrage à froid (Cold Load Pickup)
+  if (wasTripped) s.inrushSec = 2.0;
   window.syncAll();
 };
 
