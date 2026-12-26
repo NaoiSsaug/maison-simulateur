@@ -80,6 +80,40 @@ window.calcAutoExt = function (cityKey, dateStr, mins) {
 };
 
 /**
+ * Calcule la consigne thermique active selon la programmation Thermostat
+ * (Confort 24h, Éco Nuit 22h-06h, ou Éco Nuit + Travail 09h-17h).
+ */
+window.getEffectiveTargetTemp = function (mins) {
+  const s = window.state;
+  const h = ((mins / 60) % 24 + 24) % 24;
+  if (s.thermoMode === 'eco_night') {
+    const isEco = h >= 22 || h < 6;
+    return { target: isEco ? s.tempEco : s.tempTarget, isEco };
+  }
+  if (s.thermoMode === 'eco_work') {
+    const isEco = (h >= 22 || h < 6) || (h >= 9 && h < 17);
+    return { target: isEco ? s.tempEco : s.tempTarget, isEco };
+  }
+  return { target: s.tempTarget, isEco: false };
+};
+
+/**
+ * Génère des passages nuageux organiques et un léger aléa thermique journalier
+ * lorsque le mode Météo Dynamique est activé.
+ */
+window.calcDynamicWeather = function (cityKey, dateStr, mins) {
+  const t = window.getDayOfYear(dateStr) * 24 + (mins / 60);
+  const baseShift = cityKey === 'cavalaire' ? -20 : 0;
+  const rawClouds = 50 + baseShift
+    + 28 * Math.sin(t * 0.42)
+    + 18 * Math.sin(t * 1.15 + 1.4)
+    + 12 * Math.cos(t * 2.35);
+  const clouds = Math.max(4, Math.min(96, Math.round(rawClouds)));
+  const offsetC = Math.round((2.6 * Math.sin(t * 0.085) + 1.1 * Math.cos(t * 0.21)) * 10) / 10;
+  return { clouds, offsetC };
+};
+
+/**
  * Calcule la production solaire instantanée (W) des panneaux SunPower 430 Wc
  * selon l'orientation du toit (Plein Sud, Est-Ouest ou Plat) et les nuages.
  */
@@ -313,7 +347,19 @@ window.stepPhysics = function (dtReal) {
   }
 
   if (s.inrushSec > 0 && dtReal > 0) s.inrushSec = Math.max(0, s.inrushSec - dtReal);
-  if (s.autoTemp) s.tempExt = window.calcAutoExt(s.city, s.dateStr, s.minutes);
+
+  // Météo dynamique (passages nuageux fluides & aléas thermiques)
+  if (s.dynamicWeather) {
+    const dw = window.calcDynamicWeather(s.city, s.dateStr, s.minutes);
+    s.clouds = dw.clouds;
+    s.weatherOffsetC = dw.offsetC;
+  } else {
+    s.weatherOffsetC = 0;
+  }
+
+  if (s.autoTemp) {
+    s.tempExt = Math.round((window.calcAutoExt(s.city, s.dateStr, s.minutes) + s.weatherOffsetC) * 10) / 10;
+  }
 
   const sunAlt = window.calcSunAlt(s.city, s.dateStr, s.minutes);
   if (s.familyMode) window.applyFamilyRoutine(s.minutes, sunAlt, s.playing);
@@ -321,20 +367,33 @@ window.stepPhysics = function (dtReal) {
   const en = window.isEnergized();
   const solarW = window.calcSolarW(s.city, s.dateStr, s.minutes, s.panels, s.clouds, en && window.brkOk('b_solar'));
 
-  // 1. MODÈLE THERMIQUE DE LA MAISON
+  // 1. MODÈLE THERMIQUE DE LA MAISON (Volets roulants, VMC Double Flux, Thermostat Éco/Confort)
   const vol = s.surface * 2.5;
   const kForme = s.houseType === 'plain' ? 1.0 : 0.87;
   const dT = s.tempInt - s.tempExt;
-  const envW = window.CONFIG.dpeG[s.dpe] * vol * kForme * dT;
-  const winW = s.windowOpen ? 190 * dT : 0;
-  const solGainW = sunAlt > 4 ? Math.sin((sunAlt * Math.PI) / 180) * (1 - s.clouds / 115) * s.surface * 4.2 : 0;
+  const shutterActive = s.shuttersClosed && !s.windowOpen;
+  const shutterInsulFactor = shutterActive ? 0.91 : 1.0;
+  const shutterSolarFactor = shutterActive ? 0.25 : 1.0;
 
-  if (s.tempInt < s.tempTarget - 0.3) s.heatingActive = true;
-  else if (s.tempInt >= s.tempTarget + 0.2) s.heatingActive = false;
+  const rawEnvW = window.CONFIG.dpeG[s.dpe] * vol * kForme * shutterInsulFactor * dT;
+  const vmcSaveW = (s.vmc && s.vmcType === 'df' && en && window.brkOk('b_light'))
+    ? Math.sign(dT) * Math.min(Math.abs(rawEnvW) * 0.42, 0.13 * vol * Math.abs(dT))
+    : 0;
+  const envW = rawEnvW - vmcSaveW;
+  const winW = s.windowOpen ? 190 * dT : 0;
+  const solGainW = sunAlt > 4
+    ? Math.sin((sunAlt * Math.PI) / 180) * (1 - s.clouds / 115) * s.surface * 4.2 * shutterSolarFactor
+    : 0;
+
+  const effT = window.getEffectiveTargetTemp(s.minutes);
+  const activeTarget = effT.target;
+
+  if (s.tempInt < activeTarget - 0.3) s.heatingActive = true;
+  else if (s.tempInt >= activeTarget + 0.2) s.heatingActive = false;
 
   if (s.acOn) {
-    if (s.tempInt > s.tempTarget + 0.8) s.coolingActive = true;
-    else if (s.tempInt <= s.tempTarget + 0.1) s.coolingActive = false;
+    if (s.tempInt > activeTarget + 0.8) s.coolingActive = true;
+    else if (s.tempInt <= activeTarget + 0.1) s.coolingActive = false;
   } else {
     s.coolingActive = false;
   }
@@ -343,7 +402,7 @@ window.stepPhysics = function (dtReal) {
   let heatGasW = 0, heatPelletKgHr = 0;
 
   if (en && s.heatType !== 'off' && window.brkOk('b_heat') && s.heatingActive && !s.coolingActive) {
-    const demand = Math.max(800, envW + winW - solGainW + (s.tempTarget - s.tempInt) * 1800);
+    const demand = Math.max(800, envW + winW - solGainW + (activeTarget - s.tempInt) * 1800);
     if (s.heatType === 'elec') {
       pHeatTh = Math.min(9000, demand);
       heatElecW = pHeatTh;
@@ -367,7 +426,7 @@ window.stepPhysics = function (dtReal) {
       copTxt = `${heatPelletKgHr.toFixed(2)} kg/h (${s.pelletKg.toFixed(1)} kg)`;
     }
   } else if (en && window.brkOk('b_ac') && s.coolingActive) {
-    const demand = Math.max(900, -(envW + winW) + solGainW + (s.tempInt - s.tempTarget) * 2000);
+    const demand = Math.max(900, -(envW + winW) + solGainW + (s.tempInt - activeTarget) * 2000);
     pCoolTh = Math.min(7200, demand);
     acElecW = pCoolTh / 3.0;
     copTxt = 'EER 3.0 (Clim Split)';
@@ -416,7 +475,8 @@ window.stepPhysics = function (dtReal) {
       brkW.b_multi = (s.boxWifi ? 20 : 0) + (s.tv ? 120 : 0) + (s.pc ? 250 : 0);
     }
     if (window.brkOk('b_light')) {
-      brkW.b_light = (s.vmc ? 45 : 0) + (s.led ? 120 : 0);
+      const vmcElecW = s.vmc ? (s.vmcType === 'df' ? 75 : 45) : 0;
+      brkW.b_light = vmcElecW + (s.led ? 120 : 0);
     }
   }
 
@@ -631,6 +691,8 @@ window.stepPhysics = function (dtReal) {
     envW: Math.round(envW),
     winW: Math.round(winW),
     solGainW: Math.round(solGainW),
+    vmcSaveW: Math.round(vmcSaveW),
+    activeTargetC: activeTarget,
     copTxt,
     heatW: brkW.b_heat,
     heatThW: Math.round(pHeatTh),
@@ -664,19 +726,37 @@ window.simulateRepresentativeDay = function (dateStr, cloudOverride, initSoc, in
   for (let h = 0; h <= 24; h++) {
     const m = (h % 24) * 60;
     const hc = window.isHcHour(m);
-    const sw = window.calcSolarW(s.city, dateStr, m, nPv, cl, true);
-    const te = (cloudOverride !== null || s.autoTemp) ? window.calcAutoExt(s.city, dateStr, m) : s.tempExt;
-    const loss = window.CONFIG.dpeG[s.dpe] * vol * kF * (sTin - te) + (s.windowOpen ? 190 * (sTin - te) : 0);
+    const dw = (cloudOverride === null && s.dynamicWeather)
+      ? window.calcDynamicWeather(s.city, dateStr, m)
+      : null;
+    const hrClouds = dw ? dw.clouds : cl;
+    const sw = window.calcSolarW(s.city, dateStr, m, nPv, hrClouds, true);
+    const te = (cloudOverride !== null || s.autoTemp)
+      ? window.calcAutoExt(s.city, dateStr, m) + (dw ? dw.offsetC : 0)
+      : s.tempExt;
+
+    const dT = sTin - te;
+    const shAct = s.shuttersClosed && !s.windowOpen;
+    const rawLoss = window.CONFIG.dpeG[s.dpe] * vol * kF * (shAct ? 0.91 : 1.0) * dT;
+    const vmcRec = (s.vmc && s.vmcType === 'df')
+      ? Math.sign(dT) * Math.min(Math.abs(rawLoss) * 0.42, 0.13 * vol * Math.abs(dT))
+      : 0;
+    const hrSunAlt = window.calcSunAlt(s.city, dateStr, m);
+    const hrSolGain = hrSunAlt > 4
+      ? Math.sin((hrSunAlt * Math.PI) / 180) * (1 - hrClouds / 115) * s.surface * 4.2 * (shAct ? 0.25 : 1.0)
+      : 0;
+    const loss = (rawLoss - vmcRec) + (s.windowOpen ? 190 * dT : 0) - hrSolGain;
+    const hrTarget = window.getEffectiveTargetTemp(m).target;
 
     let hElecW = 0, hGasW = 0, hPelThW = 0, cW = 0;
-    if (s.heatType !== 'off' && sTin < s.tempTarget) {
+    if (s.heatType !== 'off' && sTin < hrTarget) {
       const pTh = Math.min(10000, Math.max(600, loss));
       if (s.heatType === 'pac') hElecW = pTh / window.getPacCop(te);
       else if (s.heatType === 'gas') { hElecW = 70; hGasW = pTh / 0.98; }
       else if (s.heatType === 'pellet') { hElecW = 80; hPelThW = pTh / 0.85; }
       else hElecW = pTh;
       sTin += (pTh - loss) / (vol * 32);
-    } else if (s.acOn && sTin > s.tempTarget + 0.8) {
+    } else if (s.acOn && sTin > hrTarget + 0.8) {
       const d = Math.max(800, -loss + 600);
       cW = d / 3.0;
       sTin -= (d + loss) / (vol * 32);
@@ -685,7 +765,7 @@ window.simulateRepresentativeDay = function (dateStr, cloudOverride, initSoc, in
     }
     sTin = Math.max(-10, Math.min(55, sTin));
 
-    const vmcW = s.vmc ? 45 : 0;
+    const vmcW = s.vmc ? (s.vmcType === 'df' ? 75 : 45) : 0;
     const lightW = (h >= 18 && h < 22) ? 100 : (h === 7 ? 60 : 0);
     let nonDpeW = (s.fridge ? 80 : 0) + (s.boxWifi ? 20 : 0);
     if (s.jacuzzi) nonDpeW += 350 + Math.max(60, (38 - te) * 26);
@@ -815,7 +895,8 @@ window.computeAnnualProjection = function () {
   const yr = window.getDateParts(s.dateStr).y;
   const key = [
     s.city, yr, s.panels, s.roofOrient, s.batteries, s.dpe, s.dpeRule,
-    s.houseType, s.surface, s.tempTarget, s.heatType, s.acOn, s.windowOpen,
+    s.houseType, s.surface, s.tempTarget, s.thermoMode, s.tempEco,
+    s.heatType, s.acOn, s.windowOpen, s.shuttersClosed, s.vmcType,
     s.familyMode, s.adults, s.children, s.hobRings, s.pool,
     s.jacuzzi, s.evMode, s.evPilot, s.v2hOn, s.fridge, s.boxWifi, s.vmc,
     s.ecsType, s.ecsPilot, s.tariff, s.tempoColor, s.batGridChargeHC, s.shedderOn,
