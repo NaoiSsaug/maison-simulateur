@@ -1,5 +1,5 @@
 /* ==========================================================================
-   HéliHome V6.2.1 — Maison-Simulateur
+   HéliHome V6.3.1 — Maison-Simulateur
    Contrôleur d'interface : rendu SVG animé (flux par couleur/puissance),
    tableau électrique NF C 15-100 + Délesteur, panneau latéral & actions
    ========================================================================== */
@@ -147,10 +147,10 @@ window.renderHouseSvg = function () {
     setElText('svg-iq-state', iqState);
     const capKwh = s.batteries * 5;
     const remKwh = (s.batSoc / 100) * capKwh;
-    setElText('svg-bat-title', s.batteries > 0 ? `${Math.round(s.batSoc)}% · ${remKwh.toFixed(1)} kWh` : '0 Batterie IQ 5P');
+    setElText('svg-bat-title', s.batteries > 0 ? `${Math.round(s.batSoc)}% · ${remKwh.toFixed(1)} kWh` : '0 Bat. IQ 5P');
     const batTxt = s.batteries === 0
-      ? 'Cliquez + pour ajouter'
-      : (L.batW > 0 ? `+${L.batW} W (Charge)` : (L.batW < 0 ? `${L.batW} W (Déch.)` : `0 W · Max ${(s.batteries * 3.84).toFixed(1)}kW`));
+      ? 'Cliquez +'
+      : (L.batW > 0 ? `+${L.batW} W (Chg)` : (L.batW < 0 ? `${L.batW} W (Déch)` : `0 W · ${(s.batteries * 3.84).toFixed(1)}kW`));
     setElText('svg-bat-w', batTxt);
     setAttr('svg-bat-w', 'fill', L.batW > 0 ? C.batCharge : (L.batW < 0 ? C.batDischarge : '#94a3b8'));
 
@@ -197,7 +197,7 @@ window.renderHouseSvg = function () {
     setElText('svg-hvac-txt', flags.length ? flags.join(' · ') : `HVAC: ${L.heatW + L.acW} W`);
     setAttr('svg-r1-line', 'opacity', s.houseType === 'etage' ? '1' : '0');
 
-    // Cuisine
+    // Cuisine : Plaques, Four, Frigo, Lave-vaisselle, Bouilloire
     const hobW = (L.brkW && L.brkW.b_hob) || 0;
     setAttr('n-hob-box', 'stroke', hobW > 0 ? '#ef4444' : '#334155');
     setElText('n-hob-w', `${s.hobRings} feu${s.hobRings > 1 ? 'x' : ''} · ${hobW} W`);
@@ -205,6 +205,24 @@ window.renderHouseSvg = function () {
       const active = i <= s.hobRings && hobW > 0;
       setAttr(`hob-r${i}`, 'stroke', active ? '#ef4444' : '#475569');
       setAttr(`hob-r${i}`, 'fill', active ? 'rgba(239,68,68,0.35)' : 'none');
+    }
+
+    const ovenW = (L.brkW && L.brkW.b_oven) || 0;
+    setAttr('n-oven-box', 'stroke', ovenW > 0 ? '#f97316' : '#334155');
+    setElText('n-oven-st', ovenW > 0 ? 'Chauffe 🔥' : 'Éteint');
+    setElText('n-oven-w', `${ovenW} W`);
+
+    setAttr('n-fridge-box', 'stroke', L.fridgeW > 50 ? '#38bdf8' : '#334155');
+    setElText('n-fridge-w', `${L.fridgeW} W`);
+
+    const dwW = (L.brkW && L.brkW.b_dw) || 0;
+    setAttr('n-dw-box', 'stroke', dwW > 0 ? '#38bdf8' : '#334155');
+    setElText('n-dw-w', `${dwW} W`);
+
+    const ketW = s.kettle && window.isEnergized() && window.brkOk('b_kitch') ? 2200 : 0;
+    setAttr('n-kettle-box', 'stroke', ketW > 0 ? '#f59e0b' : '#334155');
+    setElText('n-kettle-w', `${ketW} W`);
+
     // Chauffage (mono ou multi-sources avec flammes Gaz/Granulés dynamiques) & Clim
     const hOn = L.heatW > 0 || L.heatThW > 0;
     const actTypes = L.heatActiveTypes || [];
@@ -229,6 +247,7 @@ window.renderHouseSvg = function () {
     }
     setElText('n-heat-lbl', hLbl);
     setAttr('n-heat-box', 'stroke', hOn ? (onlyGas ? '#38bdf8' : '#fb923c') : '#334155');
+
     let heatWTxt = `${L.heatW} W`;
     if (gasFire && pelFire) heatWTxt = `${L.heatW}W+G/P`;
     else if (gasFire) heatWTxt = `${L.heatW}W+Gaz`;
