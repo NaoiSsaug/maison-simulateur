@@ -19,6 +19,8 @@ window.state = {
   playing: false,
   speed: 60,
   clouds: 45,
+  dynamicWeather: false,  // Passages nuageux fluides & aléas thermiques
+  weatherOffsetC: 0,      // Décalage thermique dynamique (°C)
 
   // Simulation de vie normale d'une famille
   familyMode: false,
@@ -55,7 +57,11 @@ window.state = {
   houseType: 'plain',     // 'plain' | 'etage'
   surface: 100,
   windowOpen: false,
+  shuttersClosed: false,  // Volets roulants fermés (−75% apports solaires, −9% déperditions)
   tempTarget: 20,
+  thermoMode: 'fixed',    // 'fixed' | 'eco_night' | 'eco_work'
+  tempEco: 17,            // Consigne Éco (°C)
+  vmcType: 'sf',          // 'sf' (Simple Flux 45W) | 'df' (Double Flux 75W, récup. 80%)
   autoTemp: true,
   tempExt: 4.0,
   tempInt: 19.5,
@@ -165,6 +171,8 @@ window.state = {
     envW: 0,
     winW: 0,
     solGainW: 0,
+    vmcSaveW: 0,
+    activeTargetC: 20,
     copTxt: '—',
     heatW: 0,
     heatThW: 0,
@@ -194,6 +202,12 @@ window.applyScenario = function (id) {
 
   s.familyMode = false;
   s.windowOpen = false;
+  s.shuttersClosed = false;
+  s.thermoMode = 'fixed';
+  s.tempEco = 17;
+  s.vmcType = 'sf';
+  s.dynamicWeather = false;
+  s.weatherOffsetC = 0;
   s.offGrid = false;
   s.autoTemp = true;
   s.hobRings = 0;
@@ -234,6 +248,17 @@ window.applyScenario = function (id) {
     s.linkyKva = 6; s.shedderOn = true; s.batteries = 0; s.panels = 4;
     s.hobRings = 3; s.evMode = '3700'; s.ecsTemp = 45; s.ecsHeating = true;
     s.tv = true; s.led = true;
+  } else if (id === 'dynamic_clouds') {
+    s.city = 'pont_audemer'; s.dateStr = '2026-05-12'; s.minutes = 660;
+    s.dynamicWeather = true; s.playing = true; s.speed = 600;
+    s.panels = 8; s.batteries = 1; s.batSoc = 60;
+    s.dpe = 'B'; s.heatType = 'pac'; s.ecsType = 'thermo'; s.ecsPilot = 'router';
+  } else if (id === 'eco_vmc_df') {
+    s.city = 'pont_audemer'; s.dateStr = '2026-01-15'; s.minutes = 1350; s.clouds = 60;
+    s.dpe = 'B'; s.vmc = true; s.vmcType = 'df';
+    s.shuttersClosed = true; s.thermoMode = 'eco_work'; s.tempTarget = 20; s.tempEco = 17;
+    s.tempInt = 18.2; s.heatType = 'pac'; s.ecsType = 'thermo'; s.ecsPilot = 'hc';
+    s.panels = 6; s.batteries = 0;
   } else if (id === 'summer_opt') {
     s.city = 'pont_audemer'; s.dateStr = '2026-06-21'; s.minutes = 780; s.clouds = 10;
     s.dpe = 'B'; s.surface = 100; s.heatType = 'pac'; s.ecsType = 'thermo'; s.ecsPilot = 'router';
