@@ -1,31 +1,53 @@
 /* ==========================================================================
-   HéliHome V6.1 — Maison-Simulateur
+   HéliHome V6.4 — Maison-Simulateur
    Rendu Canvas haute définition (mini-graphique 24h, grand graphique 24h
-   et histogramme 12 mois avec survol interactif)
+   avec zones Heures Creuses nuit/journée, et histogramme 12 mois tactile)
    ========================================================================== */
 
-/**
- * Redimensionne proprement un canvas en tenant compte du devicePixelRatio.
- */
 function prepareHiDpiCanvas(canvas, fallbackW, fallbackH) {
   const rect = canvas.getBoundingClientRect();
-  const w = Math.max(240, Math.floor(rect.width || fallbackW));
+  const w = Math.max(220, Math.floor(rect.width || fallbackW));
   const h = Math.max(110, Math.floor(rect.height || fallbackH));
-  const dpr = window.devicePixelRatio || 1;
-  if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-    canvas.width = Math.floor(w * dpr);
-    canvas.height = Math.floor(h * dpr);
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  const targetW = Math.floor(w * dpr);
+  const targetH = Math.floor(h * dpr);
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
   }
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   return { ctx, w, h };
 }
 
+function drawHcBands(ctx, pad, pw, ph, xOf, showLabels) {
+  const s = window.state;
+  if (!s || (s.tariff !== 'hphc' && s.tariff !== 'tempo')) return;
+  if (typeof window.getHcWindows !== 'function') return;
+  const info = window.getHcWindows(s.dateStr);
+  if (!info || !info.windows) return;
+
+  ctx.save();
+  info.windows.forEach(win => {
+    const x1 = xOf(win[0]);
+    const x2 = xOf(win[1]);
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
+    ctx.fillRect(x1, pad.t, Math.max(2, x2 - x1), ph);
+    if (showLabels && (x2 - x1) >= 22) {
+      ctx.fillStyle = 'rgba(110, 231, 183, 0.9)';
+      ctx.font = 'bold 9.5px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('HC', (x1 + x2) / 2, pad.t + 11);
+    }
+  });
+  ctx.restore();
+}
+
 /* ---------- 1. Mini-graphique 24h sous le schéma maison ---------- */
 
 window.drawMiniChart = function () {
   const s = window.state;
-  if (!s.miniChartOpen) return;
+  if (!s || !s.miniChartOpen) return;
   const canvas = document.getElementById('mini-chart-canvas');
   if (!canvas || !s.series24h || s.series24h.length < 2) return;
 
@@ -46,8 +68,9 @@ window.drawMiniChart = function () {
     const xOf = hr => pad.l + (hr / 24) * pw;
     const yOf = kw => pad.t + ph - (Math.max(0, kw) / maxKw) * ph;
 
-    // Grille horizontale
-    ctx.strokeStyle = 'rgba(148,163,184,0.14)';
+    drawHcBands(ctx, pad, pw, ph, xOf, true);
+
+    ctx.strokeStyle = 'rgba(148,163,184,0.16)';
     ctx.lineWidth = 1;
     ctx.fillStyle = '#94a3b8';
     ctx.font = '10px monospace';
@@ -62,17 +85,15 @@ window.drawMiniChart = function () {
       ctx.fillText(`${kw.toFixed(0)}kW`, pad.l - 5, y + 3);
     }
 
-    // Repères horaires X
     ctx.textAlign = 'center';
     [0, 6, 12, 18, 24].forEach(hr => {
       const x = xOf(hr);
       ctx.fillText(`${String(hr).padStart(2, '0')}h`, x, h - 6);
     });
 
-    // Seuil Linky souscrit (ligne rouge pointillée)
     const yLim = yOf(s.linkyKva);
     ctx.save();
-    ctx.strokeStyle = 'rgba(239,68,68,0.65)';
+    ctx.strokeStyle = 'rgba(239,68,68,0.72)';
     ctx.setLineDash([5, 4]);
     ctx.beginPath();
     ctx.moveTo(pad.l, yLim);
@@ -80,13 +101,12 @@ window.drawMiniChart = function () {
     ctx.stroke();
     ctx.restore();
 
-    // Aire + Courbe Solaire (Cyan)
     ctx.beginPath();
     ctx.moveTo(xOf(0), yOf(0));
     s.series24h.forEach(pt => ctx.lineTo(xOf(pt.h), yOf(pt.solKw)));
     ctx.lineTo(xOf(24), yOf(0));
     ctx.closePath();
-    ctx.fillStyle = 'rgba(56,189,248,0.16)';
+    ctx.fillStyle = 'rgba(56,189,248,0.18)';
     ctx.fill();
 
     ctx.beginPath();
@@ -95,20 +115,18 @@ window.drawMiniChart = function () {
       else ctx.lineTo(xOf(pt.h), yOf(pt.solKw));
     });
     ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.2;
     ctx.stroke();
 
-    // Courbe Consommation Maison (Ambre)
     ctx.beginPath();
     s.series24h.forEach((pt, idx) => {
       if (idx === 0) ctx.moveTo(xOf(pt.h), yOf(pt.loadKw));
       else ctx.lineTo(xOf(pt.h), yOf(pt.loadKw));
     });
     ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.2;
     ctx.stroke();
 
-    // Curseur heure actuelle
     const curX = xOf(s.minutes / 60);
     ctx.strokeStyle = '#f8fafc';
     ctx.lineWidth = 1.5;
@@ -126,7 +144,7 @@ window.drawMiniChart = function () {
 window.drawBigChart = function () {
   const s = window.state;
   const canvas = document.getElementById('big-chart-canvas');
-  if (!canvas) return;
+  if (!canvas || !s) return;
 
   try {
     const { ctx, w, h } = prepareHiDpiCanvas(canvas, 900, 390);
@@ -147,13 +165,19 @@ function draw24hDetailChart(ctx, w, h) {
   const data = s.series24h;
   if (!data || data.length < 2) return;
 
-  const showSol = document.getElementById('chk-c-sol')?.checked !== false;
-  const showLoad = document.getElementById('chk-c-load')?.checked !== false;
-  const showLinky = document.getElementById('chk-c-linky')?.checked !== false;
-  const showBat = document.getElementById('chk-c-bat')?.checked !== false;
-  const showTin = document.getElementById('chk-c-tin')?.checked !== false;
+  const chkSol = document.getElementById('chk-c-sol');
+  const chkLoad = document.getElementById('chk-c-load');
+  const chkLinky = document.getElementById('chk-c-linky');
+  const chkBat = document.getElementById('chk-c-bat');
+  const chkTin = document.getElementById('chk-c-tin');
 
-  const pad = { l: 58, r: 58, t: 22, b: 36 };
+  const showSol = !chkSol || chkSol.checked;
+  const showLoad = !chkLoad || chkLoad.checked;
+  const showLinky = !chkLinky || chkLinky.checked;
+  const showBat = !chkBat || chkBat.checked;
+  const showTin = !chkTin || chkTin.checked;
+
+  const pad = { l: 54, r: 46, t: 22, b: 36 };
   const pw = w - pad.l - pad.r;
   const ph = h - pad.t - pad.b;
 
@@ -176,7 +200,8 @@ function draw24hDetailChart(ctx, w, h) {
   const yPct = pct => pad.t + ph - (Math.max(0, Math.min(100, pct)) / 100) * ph;
   const yTin = tc => pad.t + ph - (Math.max(0, Math.min(55, tc)) / 55) * ph;
 
-  // Grille horizontale & axe gauche (kW)
+  drawHcBands(ctx, pad, pw, ph, xOf, true);
+
   ctx.font = '11px monospace';
   const steps = 6;
   for (let i = 0; i <= steps; i++) {
@@ -191,21 +216,20 @@ function draw24hDetailChart(ctx, w, h) {
 
     ctx.fillStyle = '#cbd5e1';
     ctx.textAlign = 'right';
-    ctx.fillText(`${kw.toFixed(1)} kW`, pad.l - 8, y + 4);
+    ctx.fillText(`${kw.toFixed(1)}kW`, pad.l - 6, y + 4);
   }
 
-  // Axe droit (% Batterie / °C)
   ctx.textAlign = 'left';
   for (let i = 0; i <= 5; i++) {
     const pct = i * 20;
     const y = yPct(pct);
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText(`${pct}%`, w - pad.r + 8, y + 4);
+    ctx.fillText(`${pct}%`, w - pad.r + 6, y + 4);
   }
 
-  // Grille verticale & axe X (00h à 24h)
   ctx.textAlign = 'center';
-  for (let hr = 0; hr <= 24; hr += 2) {
+  const hourStep = pw < 340 ? 4 : 2;
+  for (let hr = 0; hr <= 24; hr += hourStep) {
     const x = xOf(hr);
     ctx.strokeStyle = 'rgba(148,163,184,0.10)';
     ctx.lineWidth = 1;
@@ -217,7 +241,6 @@ function draw24hDetailChart(ctx, w, h) {
     ctx.fillText(`${String(hr).padStart(2, '0')}h`, x, h - 14);
   }
 
-  // Seuil abonnement Linky
   const yLim = yKw(s.linkyKva);
   ctx.save();
   ctx.strokeStyle = 'rgba(239,68,68,0.75)';
@@ -232,7 +255,6 @@ function draw24hDetailChart(ctx, w, h) {
   ctx.fillText(`Limite Linky ${s.linkyKva} kVA`, pad.l + 6, yLim - 5);
   ctx.restore();
 
-  // Solaire (Cyan rempli)
   if (showSol) {
     ctx.beginPath();
     ctx.moveTo(xOf(0), yKw(0));
@@ -243,52 +265,47 @@ function draw24hDetailChart(ctx, w, h) {
     ctx.fill();
 
     ctx.beginPath();
-    data.forEach((pt, i) => i === 0 ? ctx.moveTo(xOf(pt.h), yKw(pt.solKw)) : ctx.lineTo(xOf(pt.h), yKw(pt.solKw)));
+    data.forEach((pt, i) => (i === 0 ? ctx.moveTo(xOf(pt.h), yKw(pt.solKw)) : ctx.lineTo(xOf(pt.h), yKw(pt.solKw))));
     ctx.strokeStyle = '#38bdf8';
     ctx.lineWidth = 2.5;
     ctx.stroke();
   }
 
-  // Consommation Maison (Ambre)
   if (showLoad) {
     ctx.beginPath();
-    data.forEach((pt, i) => i === 0 ? ctx.moveTo(xOf(pt.h), yKw(pt.loadKw)) : ctx.lineTo(xOf(pt.h), yKw(pt.loadKw)));
+    data.forEach((pt, i) => (i === 0 ? ctx.moveTo(xOf(pt.h), yKw(pt.loadKw)) : ctx.lineTo(xOf(pt.h), yKw(pt.loadKw))));
     ctx.strokeStyle = '#f59e0b';
     ctx.lineWidth = 2.5;
     ctx.stroke();
   }
 
-  // Bilan Linky (+Import / -Export)
   if (showLinky) {
     ctx.beginPath();
-    data.forEach((pt, i) => i === 0 ? ctx.moveTo(xOf(pt.h), yKw(pt.linkyKw)) : ctx.lineTo(xOf(pt.h), yKw(pt.linkyKw)));
+    data.forEach((pt, i) => (i === 0 ? ctx.moveTo(xOf(pt.h), yKw(pt.linkyKw)) : ctx.lineTo(xOf(pt.h), yKw(pt.linkyKw))));
     ctx.strokeStyle = '#a3e635';
     ctx.lineWidth = 2;
     ctx.stroke();
   }
 
-  // SOC Batterie (Violet pointillé)
   if (showBat && s.batteries > 0) {
     ctx.save();
     ctx.setLineDash([5, 4]);
     ctx.beginPath();
-    data.forEach((pt, i) => i === 0 ? ctx.moveTo(xOf(pt.h), yPct(pt.soc)) : ctx.lineTo(xOf(pt.h), yPct(pt.soc)));
+    data.forEach((pt, i) => (i === 0 ? ctx.moveTo(xOf(pt.h), yPct(pt.soc)) : ctx.lineTo(xOf(pt.h), yPct(pt.soc))));
     ctx.strokeStyle = '#a855f7';
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.restore();
   }
 
-  // Température intérieure (Rose)
   if (showTin) {
     ctx.beginPath();
-    data.forEach((pt, i) => i === 0 ? ctx.moveTo(xOf(pt.h), yTin(pt.tin)) : ctx.lineTo(xOf(pt.h), yTin(pt.tin)));
+    data.forEach((pt, i) => (i === 0 ? ctx.moveTo(xOf(pt.h), yTin(pt.tin)) : ctx.lineTo(xOf(pt.h), yTin(pt.tin))));
     ctx.strokeStyle = '#f472b6';
     ctx.lineWidth = 1.8;
     ctx.stroke();
   }
 
-  // Curseur de l'heure courante
   const curX = xOf(s.minutes / 60);
   ctx.strokeStyle = 'rgba(248,250,252,0.75)';
   ctx.lineWidth = 1.5;
@@ -297,7 +314,6 @@ function draw24hDetailChart(ctx, w, h) {
   ctx.lineTo(curX, h - pad.b);
   ctx.stroke();
 
-  // Survol souris
   if (s.hoverIdx >= 0 && s.hoverIdx < data.length) {
     const pt = data[s.hoverIdx];
     const hx = xOf(pt.h);
@@ -328,7 +344,7 @@ function drawAnnualBarChart(ctx, w, h) {
   const months = s.annualProj.months || [];
   if (months.length < 12) return;
 
-  const pad = { l: 64, r: 22, t: 24, b: 36 };
+  const pad = { l: 58, r: 16, t: 24, b: 36 };
   const pw = w - pad.l - pad.r;
   const ph = h - pad.t - pad.b;
 
@@ -340,8 +356,7 @@ function drawAnnualBarChart(ctx, w, h) {
 
   const yOf = val => pad.t + ph - (Math.max(0, val) / maxKwh) * ph;
 
-  // Grille horizontale
-  ctx.font = '11px monospace';
+  ctx.font = '10.5px monospace';
   for (let i = 0; i <= 5; i++) {
     const v = (maxKwh / 5) * i;
     const y = yOf(v);
@@ -353,17 +368,17 @@ function drawAnnualBarChart(ctx, w, h) {
     ctx.stroke();
     ctx.fillStyle = '#cbd5e1';
     ctx.textAlign = 'right';
-    ctx.fillText(`${Math.round(v)} kWh`, pad.l - 8, y + 4);
+    ctx.fillText(`${Math.round(v)}`, pad.l - 7, y + 4);
   }
 
   const slotW = pw / 12;
-  const barW = Math.max(6, Math.min(18, (slotW - 14) / 3));
+  const barW = Math.max(4, Math.min(18, (slotW - 8) / 3));
 
   months.forEach((m, i) => {
     const cx = pad.l + i * slotW + slotW / 2;
 
     if (s.hoverIdx === i) {
-      ctx.fillStyle = 'rgba(56,189,248,0.10)';
+      ctx.fillStyle = 'rgba(56,189,248,0.12)';
       ctx.fillRect(pad.l + i * slotW + 2, pad.t, slotW - 4, ph);
     }
 
@@ -373,30 +388,30 @@ function drawAnnualBarChart(ctx, w, h) {
       ctx.fillRect(cx + offsetX, y, barW, pad.t + ph - y);
     };
 
-    drawBar(-barW * 1.5 - 2, m.solarKwh, '#38bdf8');  // Solaire
-    drawBar(-barW * 0.5,     m.loadKwh,  '#f59e0b');  // Conso totale
-    drawBar(barW * 0.5 + 2,  m.importKwh, '#ef4444'); // Import Linky
+    drawBar(-barW * 1.5 - 1, m.solarKwh, '#38bdf8');
+    drawBar(-barW * 0.5,     m.loadKwh,  '#f59e0b');
+    drawBar(barW * 0.5 + 1,  m.importKwh, '#ef4444');
 
     ctx.fillStyle = s.hoverIdx === i ? '#f8fafc' : '#cbd5e1';
     ctx.textAlign = 'center';
-    ctx.fillText(m.name, cx, h - 14);
+    ctx.fillText(m.name.slice(0, pw < 360 ? 1 : 3), cx, h - 14);
   });
 }
 
-/* ---------- 3. Infobulle interactive au survol du grand graphique ---------- */
+/* ---------- 3. Infobulle interactive (souris + tactile mobile) ---------- */
 
 window.setupBigChartHover = function () {
   const canvas = document.getElementById('big-chart-canvas');
   const tip = document.getElementById('big-chart-tooltip');
   if (!canvas || !tip) return;
 
-  canvas.addEventListener('mousemove', e => {
+  function handlePointer(clientX) {
     const s = window.state;
     const rect = canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
+    const mx = clientX - rect.left;
 
     if (s.chartMode === 'year') {
-      const padL = 64, padR = 22;
+      const padL = 58, padR = 16;
       const pw = rect.width - padL - padR;
       const idx = Math.floor(((mx - padL) / pw) * 12);
       if (idx >= 0 && idx < 12 && s.annualProj.months[idx]) {
@@ -404,29 +419,33 @@ window.setupBigChartHover = function () {
         const m = s.annualProj.months[idx];
         tip.classList.remove('hidden');
         tip.innerHTML = `
-          <div style="font-weight:800;color:#38bdf8;margin-bottom:3px;">📅 ${m.name} (${m.days} jours)</div>
+          <div style="font-weight:800;color:#38bdf8;margin-bottom:3px;">📅 ${m.name} (${m.days} j)</div>
           <div>☀ Solaire : <b class="mono" style="color:#38bdf8;">${Math.round(m.solarKwh)} kWh</b></div>
           <div>⚡ Conso : <b class="mono" style="color:#f59e0b;">${Math.round(m.loadKwh)} kWh</b></div>
           <div>🔌 Import : <b class="mono" style="color:#fca5a5;">${Math.round(m.importKwh)} kWh</b></div>
           <div>🔌 Export : <b class="mono" style="color:#a3e635;">${Math.round(m.exportKwh)} kWh</b></div>
           ${m.gasKwh > 1 ? `<div>🔵 Gaz : <b class="mono">${Math.round(m.gasKwh)} kWh</b></div>` : ''}
           ${m.pelletKg > 1 ? `<div>🪵 Granulés : <b class="mono">${Math.round(m.pelletKg)} kg</b></div>` : ''}
-          <div style="margin-top:3px;border-top:1px solid #334155;padding-top:3px;">💶 Facture nette : <b class="mono" style="color:#fbbf24;">${m.costEur.toFixed(0)} €</b></div>
+          <div style="margin-top:3px;border-top:1px solid #334155;padding-top:3px;">💶 Facture : <b class="mono" style="color:#fbbf24;">${m.costEur.toFixed(0)} €</b></div>
         `;
       } else {
         s.hoverIdx = -1;
         tip.classList.add('hidden');
       }
     } else {
-      const padL = 58, padR = 58;
+      const padL = 54, padR = 46;
       const pw = rect.width - padL - padR;
       const idx = Math.round(((mx - padL) / pw) * 24);
       if (idx >= 0 && idx <= 24 && s.series24h[idx]) {
         s.hoverIdx = idx;
         const pt = s.series24h[idx];
+        const isHc = typeof window.isHcHour === 'function' && window.isHcHour(pt.h * 60, s.dateStr);
+        const hcBadge = (s.tariff === 'hphc' || s.tariff === 'tempo')
+          ? ` · <span style="color:${isHc ? '#34d399' : '#fbbf24'};">${isHc ? 'HC' : 'HP'}</span>`
+          : '';
         tip.classList.remove('hidden');
         tip.innerHTML = `
-          <div style="font-weight:800;color:#38bdf8;margin-bottom:3px;">🕒 ${String(pt.h).padStart(2, '0')}:00</div>
+          <div style="font-weight:800;color:#38bdf8;margin-bottom:3px;">🕒 ${String(pt.h).padStart(2, '0')}:00${hcBadge}</div>
           <div>☀ Solaire : <b class="mono" style="color:#38bdf8;">${pt.solKw.toFixed(2)} kW</b></div>
           <div>⚡ Conso : <b class="mono" style="color:#f59e0b;">${pt.loadKw.toFixed(2)} kW</b></div>
           <div>🔌 Linky : <b class="mono" style="color:${pt.linkyKw >= 0 ? '#f59e0b' : '#a3e635'};">${pt.linkyKw >= 0 ? '+' : ''}${pt.linkyKw.toFixed(2)} kW</b></div>
@@ -439,13 +458,19 @@ window.setupBigChartHover = function () {
       }
     }
 
-    // Positionnement intelligent sans débordement
-    const leftPos = (mx + 195 > rect.width) ? Math.max(8, mx - 190) : (mx + 14);
+    const leftPos = (mx + 190 > rect.width) ? Math.max(8, mx - 185) : (mx + 12);
     tip.style.left = `${leftPos}px`;
     tip.style.top = '18px';
     window.drawBigChart();
-  });
+  }
 
+  canvas.addEventListener('mousemove', e => handlePointer(e.clientX));
+  canvas.addEventListener('touchstart', e => {
+    if (e.touches && e.touches[0]) handlePointer(e.touches[0].clientX);
+  }, { passive: true });
+  canvas.addEventListener('touchmove', e => {
+    if (e.touches && e.touches[0]) handlePointer(e.touches[0].clientX);
+  }, { passive: true });
   canvas.addEventListener('mouseleave', () => {
     window.state.hoverIdx = -1;
     tip.classList.add('hidden');
