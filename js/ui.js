@@ -79,7 +79,7 @@ window.renderHouseSvg = function () {
     // HUD Météo & Localisation
     const cityObj = window.CONFIG.cities[s.city] || window.CONFIG.cities.pont_audemer;
     setElText('svg-city-lbl', `${cityObj.name.toUpperCase()} · ${cityObj.lat.toFixed(2)}°N`);
-    setElText('svg-weather-lbl', `${s.tempExt.toFixed(1)}°C · ${isDay ? `☀ ${Math.round(alt)}°` : '🌙 Nuit'} · ☁ ${s.clouds}%`);
+    setElText('svg-weather-lbl', `${s.tempExt.toFixed(1)}°C · ${isDay ? `☀ ${Math.round(alt)}°` : '🌙 Nuit'} · ☁ ${s.clouds}%${s.dynamicWeather ? ' 🌦️' : ''}`);
 
     // 2. Teinte thermique intérieure de la maison selon T_int
     let tint = 'rgba(15, 23, 42, 0.25)';
@@ -195,9 +195,9 @@ window.renderHouseSvg = function () {
     } else {
       styleCable('wire-house-ev', evChgW, L.gridW > 20 ? C.import : C.solar, false, false);
     }
-
-    // 7. Bandeau intérieur Maison (T° int, DPE dynamique, Flags)
-    setElText('svg-int-txt', `Int: ${s.tempInt.toFixed(1)}°C (cons. ${s.tempTarget}°C)`);
+    // 7. Bandeau intérieur Maison (T° int, Consigne Éco/Confort, DPE dynamique, Flags)
+    const effT = window.getEffectiveTargetTemp(s.minutes);
+    setElText('svg-int-txt', `Int: ${s.tempInt.toFixed(1)}°C (cons. ${effT.target}°C${effT.isEco ? ' ÉCO' : ''})`);
     const dpeL = s.annualProj.dpeRes ? s.annualProj.dpeRes.letter : s.dpe;
     setElText('svg-dpe-txt', `Iso ${s.dpe} → DPE ${dpeL} · ${s.surface} m²`);
     setAttr('svg-dpe-txt', 'fill', window.CONFIG.dpeColors[dpeL] || '#34d399');
@@ -258,8 +258,8 @@ window.renderHouseSvg = function () {
     const tvW = s.tv && window.isEnergized() && window.brkOk('b_multi') ? 120 : 0;
     const pcW = s.pc && window.isEnergized() && window.brkOk('b_multi') ? 250 : 0;
     const ledW = s.led && window.isEnergized() && window.brkOk('b_light') ? 120 : 0;
-    const baseW = (s.boxWifi && window.isEnergized() && window.brkOk('b_multi') ? 20 : 0)
-      + (s.vmc && window.isEnergized() && window.brkOk('b_light') ? 45 : 0);
+    const vmcWLive = s.vmc && window.isEnergized() && window.brkOk('b_light') ? (s.vmcType === 'df' ? 75 : 45) : 0;
+    const baseW = (s.boxWifi && window.isEnergized() && window.brkOk('b_multi') ? 20 : 0) + vmcWLive;
 
     setAttr('n-tv-box', 'stroke', tvW > 0 ? '#38bdf8' : '#334155');
     setElText('n-tv-w', `${tvW} W`);
@@ -275,14 +275,15 @@ window.renderHouseSvg = function () {
     setElText('n-ecs-w', `${L.ecsW} W`);
     const washW = (L.brkW && L.brkW.b_wash) || 0;
     const dryW = (L.brkW && L.brkW.b_dry) || 0;
-    setAttr('n-wash-box', 'stroke', washW > 0 ? '#38bdf8' : '#334155');
-    setElText('n-wash-w', `${washW} W`);
-    setAttr('n-dry-box', 'stroke', dryW > 0 ? '#f59e0b' : '#334155');
-    setElText('n-dry-w', `${dryW} W`);
-
-    // Fenêtre cliquable & flux thermique entrant/sortant
+    // Fenêtre cliquable, Volets roulants animés & flux thermique entrant/sortant
     setAttr('svg-win-rect', 'fill', s.windowOpen ? 'rgba(56,189,248,0.22)' : '#0f172a');
     setAttr('svg-win-rect', 'stroke', s.windowOpen ? '#38bdf8' : '#64748b');
+
+    const shClosed = s.shuttersClosed && !s.windowOpen;
+    setAttr('svg-shutter-box', 'stroke', shClosed ? '#38bdf8' : '#64748b');
+    setAttr('svg-shutter-curtain', 'height', shClosed ? '72' : '0');
+    setAttr('svg-shutter-slats', 'opacity', shClosed ? '1' : '0');
+
     const winArrows = document.getElementById('svg-win-flow');
     if (winArrows) {
       winArrows.setAttribute('opacity', s.windowOpen ? '1' : '0');
@@ -562,28 +563,52 @@ window.renderSidebar = function () {
     }
   }
   setElText('lbl-spa-live', s.jacuzzi ? `${s.spaTemp.toFixed(1)} °C · ${L.spaW} W` : 'Désactivé (consigne fixe 38 °C)');
+  setElText('lbl-vmc-item', s.vmcType === 'df' ? '💨 VMC Double Flux (75 W · récup. 80%)' : '💨 VMC Simple Flux (45 W)');
 
   // --- ONGLET 2 : THERMIQUE & DPE ---
   setElVal('sel-dpe', s.dpe);
   setElVal('sel-house-type', s.houseType);
   setElVal('inp-surface', s.surface);
+  setElVal('sel-vmc-type', s.vmcType);
   const bWin = document.getElementById('btn-win');
   if (bWin) {
     bWin.textContent = s.windowOpen ? 'OUVERTE' : 'FERMÉE';
     bWin.className = `btn ${s.windowOpen ? 'btn-amber' : ''}`;
   }
+  const bShut = document.getElementById('btn-shutters');
+  if (bShut) {
+    bShut.textContent = s.shuttersClosed ? 'FERMÉS (−75% ☀)' : 'OUVERTS';
+    bShut.className = `btn ${s.shuttersClosed ? 'btn-cyan' : ''}`;
+  }
 
+  setElVal('sel-thermo-mode', s.thermoMode);
   setElVal('inp-tempTarget', s.tempTarget);
+  setElVal('inp-tempEco', s.tempEco);
+  document.getElementById('row-temp-eco')?.classList.toggle('hidden', s.thermoMode === 'fixed');
+  const effNow = window.getEffectiveTargetTemp(s.minutes);
+  const badgeEco = document.getElementById('lbl-thermo-badge');
+  if (badgeEco) {
+    badgeEco.textContent = effNow.isEco ? `ÉCO ${effNow.target}°C` : `CONFORT ${effNow.target}°C`;
+    badgeEco.style.borderColor = effNow.isEco ? 'rgba(16,185,129,0.5)' : 'rgba(56,189,248,0.45)';
+    badgeEco.style.color = effNow.isEco ? '#6ee7b7' : '#bae6fd';
+  }
+
   setElVal('inp-tempExt', Math.round(s.tempExt));
   setElVal('inp-clouds', s.clouds);
   const chkAuto = document.getElementById('chk-auto-ext');
   if (chkAuto) chkAuto.checked = s.autoTemp;
+  const bDynW = document.getElementById('btn-dyn-weather');
+  if (bDynW) {
+    bDynW.textContent = s.dynamicWeather ? 'ACTIVE 🌦️' : 'OFF';
+    bDynW.className = `btn ${s.dynamicWeather ? 'btn-cyan' : ''}`;
+  }
   setElVal('sel-heat', s.heatType);
   setElVal('sel-dpe-rule', s.dpeRule);
 
   setElText('tel-env', `${L.envW >= 0 ? '−' : '+'}${Math.abs(L.envW)} W`);
+  setElText('tel-vmc-save', L.vmcSaveW !== 0 ? `+${Math.abs(L.vmcSaveW)} W économisés` : (s.vmcType === 'df' ? '0 W' : 'Simple Flux'));
   setElText('tel-win', `${L.winW >= 0 ? '−' : '+'}${Math.abs(L.winW)} W`);
-  setElText('tel-solgain', `+${L.solGainW} W`);
+  setElText('tel-solgain', `+${L.solGainW} W${s.shuttersClosed && !s.windowOpen ? ' (volets)' : ''}`);
   setElText('tel-cop', L.copTxt);
 
   window.renderDpeWidget();
@@ -812,6 +837,7 @@ window.stepVal = function (key, delta, min, max) {
   const prevBat = s.batteries;
   s[key] = Math.max(min, Math.min(max, Math.round((Number(s[key]) || 0) + delta)));
   if (key === 'tempExt') s.autoTemp = false;
+  if (key === 'clouds') s.dynamicWeather = false;
   if (key === 'batteries' && prevBat === 0 && s.batteries > 0 && s.batSoc <= 0) s.batSoc = 50;
   s.projCacheKey = '';
   window.syncAll();
@@ -823,6 +849,7 @@ window.setVal = function (key, val, min, max) {
     const prevBat = window.state.batteries;
     window.state[key] = Math.max(min, Math.min(max, Math.round(n)));
     if (key === 'tempExt') window.state.autoTemp = false;
+    if (key === 'clouds') window.state.dynamicWeather = false;
     if (key === 'batteries' && prevBat === 0 && window.state.batteries > 0 && window.state.batSoc <= 0) window.state.batSoc = 50;
   }
   window.state.projCacheKey = '';
@@ -903,8 +930,27 @@ window.toggleV2h = function () {
 };
 
 window.toggleWindow = function () {
-  window.state.windowOpen = !window.state.windowOpen;
-  window.state.projCacheKey = '';
+  const s = window.state;
+  s.windowOpen = !s.windowOpen;
+  // Ouvrir la fenêtre relève automatiquement les volets roulants
+  if (s.windowOpen) s.shuttersClosed = false;
+  s.projCacheKey = '';
+  window.syncAll();
+};
+
+window.toggleShutters = function () {
+  const s = window.state;
+  s.shuttersClosed = !s.shuttersClosed;
+  // Fermer les volets ferme aussi la fenêtre
+  if (s.shuttersClosed) s.windowOpen = false;
+  s.projCacheKey = '';
+  window.syncAll();
+};
+
+window.toggleDynamicWeather = function () {
+  const s = window.state;
+  s.dynamicWeather = !s.dynamicWeather;
+  if (s.dynamicWeather) s.autoTemp = true;
   window.syncAll();
 };
 
