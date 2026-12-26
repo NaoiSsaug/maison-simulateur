@@ -1,5 +1,5 @@
 /* ==========================================================================
-   HéliHome V6.1 — Maison-Simulateur
+   HéliHome V6.4 — Maison-Simulateur
    État global de la simulation, tableau NF C 15-100 et scénarios prédéfinis
    ========================================================================== */
 
@@ -36,9 +36,10 @@ window.state = {
   batSoc: 50,
   linkyKva: 6,
   tariff: 'base',         // 'base' | 'hphc' | 'tempo'
+  hcProfile: 'seasonal',  // 'seasonal' (Réforme 2026-27) | 'split' (00h-05h & 14h-17h) | 'night' (22h-06h)
   tempoColor: 'blue',     // 'blue' | 'white' | 'red'
-  batGridChargeHC: false, // Arbitrage batterie Enphase en Heures Creuses (22h-06h)
-  shedderOn: false,       // Module Délesteur automatique (seuil 88% Linky)
+  batGridChargeHC: false, // Arbitrage batterie Enphase en Heures Creuses
+  shedderOn: false,       // Délesteur automatique au seuil 88% Linky
   shedActiveList: [],
   v2hOn: false,           // Voiture bidirectionnelle V2H (60 kWh, réserve 20%)
   evSoc: 70,
@@ -180,8 +181,8 @@ window.state = {
     heatThW: 0,
     heatGasW: 0,
     heatPelletKgHr: 0,
-    heatActiveSource: 'none', // 'none' | 'main' | 'aux' | 'both'
-    heatActiveTypes: [],      // Types actifs à l'instant t (ex: ['pac', 'pellet'])
+    heatActiveSource: 'none',
+    heatActiveTypes: [],
     acW: 0,
     ecsW: 0,
     spaW: 0,
@@ -196,7 +197,6 @@ window.state = {
 window.applyScenario = function (id) {
   const s = window.state;
 
-  // Remise à zéro propre des défauts et charges ponctuelles
   s.linkyTripped = false;
   s.backupTripped = false;
   s.agcpOn = true;
@@ -235,6 +235,7 @@ window.applyScenario = function (id) {
   s.batGridChargeHC = false;
   s.tempoColor = 'blue';
   s.tariff = 'base';
+  s.hcProfile = 'seasonal';
   s.heatAuxType = 'none';
   s.heatAuxMode = 'cold';
 
@@ -244,6 +245,12 @@ window.applyScenario = function (id) {
     s.heatType = 'pac'; s.ecsType = 'elec'; s.acOn = true;
     s.tempInt = 19.5; s.tempTarget = 20; s.ecsTemp = 55; s.ecsTarget = 55;
     s.panels = 4; s.batteries = 0; s.batSoc = 50; s.linkyKva = 6; s.speed = 60;
+  } else if (id === 'hc_day_summer') {
+    s.city = 'pont_audemer'; s.dateStr = '2026-06-21'; s.minutes = 810; s.clouds = 20;
+    s.tariff = 'hphc'; s.hcProfile = 'seasonal';
+    s.dpe = 'B'; s.heatType = 'pac'; s.ecsType = 'thermo'; s.ecsPilot = 'hc'; s.ecsTemp = 46;
+    s.evMode = '3700'; s.evPilot = 'hc'; s.evSoc = 55;
+    s.panels = 6; s.batteries = 0; s.linkyKva = 6;
   } else if (id === 'tempo_red') {
     s.city = 'pont_audemer'; s.dateStr = '2026-01-20'; s.minutes = 1140; s.clouds = 70;
     s.tariff = 'tempo'; s.tempoColor = 'red'; s.batGridChargeHC = true;
