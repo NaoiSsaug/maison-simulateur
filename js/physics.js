@@ -1,7 +1,7 @@
 /* ==========================================================================
-   HéliHome V6.1 — Maison-Simulateur
-   Moteur physique temps réel, routage Enphase IQ / V2H / Délesteur,
-   vie de famille, calcul DPE officiel et projections 24h / 12 mois
+   HéliHome V6.4 — Maison-Simulateur
+   Moteur physique temps réel, réforme Heures Creuses (nuit + journée),
+   multi-chauffage, routage Enphase IQ / V2H / Délesteur, DPE & projections
    ========================================================================== */
 
 /* ---------- Utilitaires de dates & formatage ---------- */
@@ -49,15 +49,10 @@ window.formatDateFR = function (dateStr) {
 
 /* ---------- Astronomie solaire & Météo automatique ---------- */
 
-/**
- * Calcule la hauteur du soleil en degrés selon la latitude de la ville,
- * le jour de l'année et l'heure solaire approximative.
- */
 window.calcSunAlt = function (cityKey, dateStr, mins) {
   const city = window.CONFIG.cities[cityKey] || window.CONFIG.cities.pont_audemer;
   const doy = window.getDayOfYear(dateStr);
   const latRad = (city.lat * Math.PI) / 180;
-  // Déclinaison solaire approximative (Cooper)
   const decl = 23.45 * Math.sin(((2 * Math.PI) / 365) * (284 + doy)) * (Math.PI / 180);
   const solarHour = (mins / 60) - 12.5;
   const ha = (solarHour * 15) * (Math.PI / 180);
@@ -65,24 +60,15 @@ window.calcSunAlt = function (cityKey, dateStr, mins) {
   return (Math.asin(Math.max(-1, Math.min(1, sinAlt))) * 180) / Math.PI;
 };
 
-/**
- * Génère une température extérieure cohérente selon la ville, la saison et l'heure.
- */
 window.calcAutoExt = function (cityKey, dateStr, mins) {
   const city = window.CONFIG.cities[cityKey] || window.CONFIG.cities.pont_audemer;
   const doy = window.getDayOfYear(dateStr);
-  // Minimum saisonnier autour du 20 janvier (jour 20), maximum autour du 22 juillet
   const season = 0.5 - 0.5 * Math.cos((2 * Math.PI * (doy - 20)) / 365);
   const avgDay = city.tWin + (city.tSum - city.tWin) * season;
-  // Creux thermique à 05h00, pic à 15h00
   const diurnal = Math.sin(((mins / 60 - 9) / 24) * 2 * Math.PI) * city.swing;
   return Math.round((avgDay + diurnal) * 10) / 10;
 };
 
-/**
- * Calcule la consigne thermique active selon la programmation Thermostat
- * (Confort 24h, Éco Nuit 22h-06h, ou Éco Nuit + Travail 09h-17h).
- */
 window.getEffectiveTargetTemp = function (mins) {
   const s = window.state;
   const h = ((mins / 60) % 24 + 24) % 24;
@@ -97,10 +83,6 @@ window.getEffectiveTargetTemp = function (mins) {
   return { target: s.tempTarget, isEco: false };
 };
 
-/**
- * Génère des passages nuageux organiques et un léger aléa thermique journalier
- * lorsque le mode Météo Dynamique est activé.
- */
 window.calcDynamicWeather = function (cityKey, dateStr, mins) {
   const t = window.getDayOfYear(dateStr) * 24 + (mins / 60);
   const baseShift = cityKey === 'cavalaire' ? -20 : 0;
@@ -113,10 +95,6 @@ window.calcDynamicWeather = function (cityKey, dateStr, mins) {
   return { clouds, offsetC };
 };
 
-/**
- * Calcule la production solaire instantanée (W) des panneaux SunPower 430 Wc
- * selon l'orientation du toit (Plein Sud, Est-Ouest ou Plat) et les nuages.
- */
 window.calcSolarW = function (cityKey, dateStr, mins, panels, clouds, ok, orientOverride) {
   if (!ok || panels <= 0) return 0;
   const alt = window.calcSunAlt(cityKey, dateStr, mins);
@@ -141,28 +119,189 @@ window.calcSolarW = function (cityKey, dateStr, mins, panels, clouds, ok, orient
   return Math.round(Math.min(380, 430 * Math.pow(Math.max(0, inc), 1.1) * cloudFactor) * panels);
 };
 
-/* ---------- Tarifs, COP PAC, Facture nette & DPE officiel ---------- */
+/* ---------- Tarifs, Réforme Heures Creuses 2026-27 & Multi-Chauffage ---------- */
 
-/**
- * COP dynamique d'une PAC Air-Eau en fonction de la température extérieure.
- */
 window.getPacCop = function (tExt) {
   return Math.max(1.6, Math.min(4.2, 2.75 + 0.095 * tExt));
 };
 
-window.isHcHour = function (mins) {
-  const h = (mins / 60) % 24;
-  return h >= 22 || h < 6;
+window.calcHeatSourceContribution = function (type, pThReq, tExt) {
+  if (!type || type === 'off' || type === 'none' || pThReq <= 1) {
+    return { pTh: 0, elecW: 0, gasW: 0, pelletThW: 0, pelletKgHr: 0, label: '' };
+  }
+  if (type === 'elec') {
+    const pTh = Math.min(9000, pThReq);
+    return { pTh, elecW: pTh, gasW: 0, pelletThW: 0, pelletKgHr: 0, label: 'Radia. COP 1.0' };
+  }
+  if (type === 'pac') {
+    const cop = window.getPacCop(tExt);
+    const pTh = Math.min(10000, pThReq);
+    return { pTh, elecW: pTh / cop, gasW: 0, pelletThW: 0, pelletKgHr: 0, label: `PAC COP ${cop.toFixed(2)}` };
+  }
+  if (type === 'gas') {
+    const pTh = Math.min(12000, pThReq);
+    const gasW = pTh / 0.98;
+    return { pTh, elecW: 70, gasW, pelletThW: 0, pelletKgHr: 0, label: `Gaz ${(gasW / 1000).toFixed(1)} kW` };
+  }
+  if (type === 'pellet') {
+    const pTh = Math.min(9000, pThReq);
+    const pelletThW = pTh / 0.85;
+    const pelletKgHr = pelletThW / 4600;
+    return { pTh, elecW: 80, gasW: 0, pelletThW, pelletKgHr, label: `Poêle ${pelletKgHr.toFixed(2)} kg/h` };
+  }
+  return { pTh: 0, elecW: 0, gasW: 0, pelletThW: 0, pelletKgHr: 0, label: '' };
+};
+
+window.computeMultiHeat = function (demandW, tExt, mins, annualMonthIdx, dateStrOverride) {
+  const s = window.state;
+  const mainT = s.heatType;
+  const auxT = (s.heatAuxType && s.heatAuxType !== 'none' && s.heatAuxType !== mainT) ? s.heatAuxType : 'none';
+
+  if (auxT === 'none') {
+    const r = window.calcHeatSourceContribution(mainT, demandW, tExt);
+    return {
+      ...r,
+      source: r.pTh > 0 ? 'main' : 'none',
+      activeTypes: r.pTh > 0 ? [mainT] : [],
+      copTxt: r.pTh > 0 ? r.label : '—'
+    };
+  }
+  if (mainT === 'off') {
+    const r = window.calcHeatSourceContribution(auxT, demandW, tExt);
+    return {
+      ...r,
+      source: r.pTh > 0 ? 'aux' : 'none',
+      activeTypes: r.pTh > 0 ? [auxT] : [],
+      copTxt: r.pTh > 0 ? `Relève ${r.label}` : '—'
+    };
+  }
+
+  const hc = window.isHcHour(mins, dateStrOverride || s.dateStr);
+  const h = ((mins / 60) % 24 + 24) % 24;
+  let auxShare = 0;
+  let modeTag = '';
+
+  if (s.heatAuxMode === 'cold') {
+    if (tExt < 2.0) {
+      auxShare = 1;
+      modeTag = 'Relève <2°C';
+    }
+  } else if (s.heatAuxMode === 'tempo_red') {
+    if (s.tariff === 'tempo') {
+      if (annualMonthIdx !== undefined && annualMonthIdx !== null) {
+        const redShare = [0.24, 0.22, 0.08, 0, 0, 0, 0, 0, 0, 0, 0.06, 0.16][annualMonthIdx] || 0;
+        auxShare = hc ? 0 : redShare;
+      } else if (s.tempoColor === 'red' && !hc) {
+        auxShare = 1;
+        modeTag = 'Relève Rouge HP';
+      }
+    } else if (s.tariff === 'hphc') {
+      if (!hc) {
+        auxShare = 1;
+        modeTag = 'Relève HP';
+      }
+    } else if (h >= 18 && h < 22) {
+      auxShare = 1;
+      modeTag = 'Relève Pic 18-22h';
+    }
+  } else if (s.heatAuxMode === 'hybrid') {
+    auxShare = 0.5;
+    modeTag = 'Bi-énergie 50/50';
+  }
+
+  if (auxShare <= 0.001) {
+    const r = window.calcHeatSourceContribution(mainT, demandW, tExt);
+    return { ...r, source: 'main', activeTypes: [mainT], copTxt: r.label };
+  }
+
+  if (auxShare >= 0.999) {
+    const r = window.calcHeatSourceContribution(auxT, demandW, tExt);
+    return { ...r, source: 'aux', activeTypes: [auxT], copTxt: `${modeTag ? `${modeTag} · ` : ''}${r.label}` };
+  }
+
+  const mainReq = demandW * (1 - auxShare);
+  const rMain = window.calcHeatSourceContribution(mainT, mainReq, tExt);
+  const auxReq = Math.max(0, demandW - rMain.pTh);
+  const rAux = window.calcHeatSourceContribution(auxT, auxReq, tExt);
+
+  const activeTypes = [];
+  if (rMain.pTh > 0) activeTypes.push(mainT);
+  if (rAux.pTh > 0) activeTypes.push(auxT);
+
+  return {
+    pTh: rMain.pTh + rAux.pTh,
+    elecW: rMain.elecW + rAux.elecW,
+    gasW: rMain.gasW + rAux.gasW,
+    pelletThW: rMain.pelletThW + rAux.pelletThW,
+    pelletKgHr: rMain.pelletKgHr + rAux.pelletKgHr,
+    source: activeTypes.length > 1 ? 'both' : (rAux.pTh > 0 ? 'aux' : 'main'),
+    activeTypes,
+    copTxt: `${rMain.label} + ${rAux.label}`
+  };
 };
 
 /**
- * Retourne le prix du kWh électrique selon l'offre (Base, HP/HC ou EDF Tempo).
- * Si monthIdxForAnnual (0..11) est fourni, applique la répartition annuelle réelle
- * des jours Bleus (300), Blancs (43) et Rouges (22) en hiver.
+ * Réforme officielle CRE / Enedis 2025–2027 des Heures Creuses (8h/jour dont >=5h consécutives la nuit) :
+ * - 'seasonal' : Été (1er avr–31 oct) 00h–05h & 13h–16h | Hiver (1er nov–31 mars) 00h–06h & 13h–15h
+ * - 'split'    : Phase 1 toute l'année : 00h–05h & 14h–17h
+ * - 'night'    : Classique nuit seule : 22h–06h
+ * - EDF Tempo  : Reste hors réforme à 22h–06h.
  */
-window.getSmartPrice = function (mins, monthIdxForAnnual) {
+window.getHcWindows = function (dateStr, tariffOverride, profileOverride) {
   const s = window.state;
-  const hc = window.isHcHour(mins);
+  const tar = tariffOverride || s.tariff;
+  const prof = profileOverride || s.hcProfile || 'seasonal';
+
+  if (tar === 'tempo') {
+    return {
+      windows: [[22, 24], [0, 6]],
+      label: 'Tempo : 22h–06h (hors réforme)',
+      hasDayHc: false
+    };
+  }
+  if (prof === 'split') {
+    return {
+      windows: [[0, 5], [14, 17]],
+      label: 'Nuit & Journée : 00h–05h & 14h–17h',
+      hasDayHc: true
+    };
+  }
+  if (prof === 'night') {
+    return {
+      windows: [[22, 24], [0, 6]],
+      label: 'Nuit seule : 22h–06h',
+      hasDayHc: false
+    };
+  }
+
+  const { m } = window.getDateParts(dateStr || s.dateStr);
+  const isSummer = m >= 3 && m <= 9; // 1er avril -> 31 octobre
+  if (isSummer) {
+    return {
+      windows: [[0, 5], [13, 16]],
+      label: 'Été (Avr–Oct) : 00h–05h & 13h–16h',
+      hasDayHc: true
+    };
+  }
+  return {
+    windows: [[0, 6], [13, 15]],
+    label: 'Hiver (Nov–Mar) : 00h–06h & 13h–15h',
+    hasDayHc: true
+  };
+};
+
+window.isHcHour = function (mins, dateStrOverride) {
+  const h = ((mins / 60) % 24 + 24) % 24;
+  const { windows } = window.getHcWindows(dateStrOverride || window.state.dateStr);
+  for (let i = 0; i < windows.length; i++) {
+    if (h >= windows[i][0] && h < windows[i][1]) return true;
+  }
+  return false;
+};
+
+window.getSmartPrice = function (mins, monthIdxForAnnual, dateStrOverride) {
+  const s = window.state;
+  const hc = window.isHcHour(mins, dateStrOverride || s.dateStr);
   if (s.tariff === 'hphc') return hc ? 0.1696 : 0.2146;
 
   if (s.tariff === 'tempo') {
@@ -182,7 +321,7 @@ window.getSmartPrice = function (mins, monthIdxForAnnual) {
 };
 
 window.hasGasSupply = function () {
-  return window.state.heatType === 'gas' || window.state.ecsType === 'gas';
+  return window.state.heatType === 'gas' || window.state.heatAuxType === 'gas' || window.state.ecsType === 'gas';
 };
 
 window.calcNetCostBreakdown = function (tot, daysFraction) {
@@ -197,10 +336,6 @@ window.calcNetCostBreakdown = function (tot, daysFraction) {
   return { net, elecCost, subElec, gasCost, subGas, pelletCost, expRev };
 };
 
-/**
- * Calcule l'étiquette DPE réglementaire (double seuil Énergie Primaire / GES)
- * sur les 5 usages (chauffage, ECS, clim, éclairage, auxiliaires VMC).
- */
 window.computeDpeLabel = function (yTot) {
   const s = window.state;
   const surf = Math.max(30, s.surface);
@@ -255,7 +390,6 @@ window.applyFamilyRoutine = function (mins, sunAlt, isPlaying) {
   const h = mins / 60;
   const ppl = s.adults + s.children;
 
-  // Remise à zéro des appareils ponctuels avant d'appliquer le créneau courant
   s.hobRings = 0;
   s.oven = false;
   s.kettle = false;
@@ -272,7 +406,6 @@ window.applyFamilyRoutine = function (mins, sunAlt, isPlaying) {
     s.familyActivity = `☕ Réveil, douches (${ppl} pers.) & petit-déjeuner`;
     s.kettle = h < 7.2;
     s.hobRings = h >= 7.0 && h < 7.6 ? 1 : 0;
-    // Tirage d'eau chaude matinal une seule fois par journée
     if (isPlaying && s.lastFamShowerSlot !== 1) {
       s.ecsTemp = Math.max(18, s.ecsTemp - Math.min(18, ppl * 3.5));
       s.lastFamShowerSlot = 1;
@@ -285,7 +418,7 @@ window.applyFamilyRoutine = function (mins, sunAlt, isPlaying) {
     s.hobRings = Math.min(3, Math.max(1, Math.ceil(ppl / 2)));
     s.oven = h >= 12.2 && h < 12.9;
   } else if (h >= 13.5 && h < 16.0) {
-    s.familyActivity = '🧺 Cycle lave-linge & lave-vaisselle (heures solaires)';
+    s.familyActivity = '🧺 Cycle lave-linge & lave-vaisselle (heures solaires / HC)';
     s.washer = h < 15.0;
     s.dishwasher = h >= 13.8 && h < 15.3;
     s.pc = s.adults >= 2;
@@ -320,7 +453,6 @@ window.stepPhysics = function (dtReal) {
   const simMin = (s.playing && dtReal > 0) ? (dtReal * s.speed) / 60 : 0;
   const simH = simMin / 60;
 
-  // Avancement de l'horloge avec passage automatique au jour/mois/année suivants à 23h59
   if (simMin > 0) {
     const nextMin = s.minutes + simMin;
     if (nextMin >= 1440) {
@@ -348,7 +480,6 @@ window.stepPhysics = function (dtReal) {
 
   if (s.inrushSec > 0 && dtReal > 0) s.inrushSec = Math.max(0, s.inrushSec - dtReal);
 
-  // Météo dynamique (passages nuageux fluides & aléas thermiques)
   if (s.dynamicWeather) {
     const dw = window.calcDynamicWeather(s.city, s.dateStr, s.minutes);
     s.clouds = dw.clouds;
@@ -367,7 +498,7 @@ window.stepPhysics = function (dtReal) {
   const en = window.isEnergized();
   const solarW = window.calcSolarW(s.city, s.dateStr, s.minutes, s.panels, s.clouds, en && window.brkOk('b_solar'));
 
-  // 1. MODÈLE THERMIQUE DE LA MAISON (Volets roulants, VMC Double Flux, Thermostat Éco/Confort)
+  // 1. MODÈLE THERMIQUE DE LA MAISON
   const vol = s.surface * 2.5;
   const kForme = s.houseType === 'plain' ? 1.0 : 0.87;
   const dT = s.tempInt - s.tempExt;
@@ -400,30 +531,22 @@ window.stepPhysics = function (dtReal) {
 
   let heatElecW = 0, acElecW = 0, pHeatTh = 0, pCoolTh = 0, copTxt = '—';
   let heatGasW = 0, heatPelletKgHr = 0;
+  let heatActiveSource = 'none', heatActiveTypes = [];
 
-  if (en && s.heatType !== 'off' && window.brkOk('b_heat') && s.heatingActive && !s.coolingActive) {
+  const hasAnyHeat = s.heatType !== 'off' || s.heatAuxType !== 'none';
+  if (en && hasAnyHeat && window.brkOk('b_heat') && s.heatingActive && !s.coolingActive) {
     const demand = Math.max(800, envW + winW - solGainW + (activeTarget - s.tempInt) * 1800);
-    if (s.heatType === 'elec') {
-      pHeatTh = Math.min(9000, demand);
-      heatElecW = pHeatTh;
-      copTxt = 'COP 1.0 (Effet Joule)';
-    } else if (s.heatType === 'pac') {
-      const cop = window.getPacCop(s.tempExt);
-      pHeatTh = Math.min(10000, demand);
-      heatElecW = pHeatTh / cop;
-      copTxt = `COP ${cop.toFixed(2)} (à ${s.tempExt.toFixed(0)}°C)`;
-    } else if (s.heatType === 'gas') {
-      pHeatTh = Math.min(12000, demand);
-      heatElecW = 70; // Circulateur & régulation
-      heatGasW = pHeatTh / 0.98;
-      if (simH > 0) s.gasKwhLive += (heatGasW * simH) / 1000;
-      copTxt = `Gaz ${(heatGasW / 1000).toFixed(1)} kW th (98%)`;
-    } else if (s.heatType === 'pellet') {
-      pHeatTh = Math.min(9000, demand);
-      heatElecW = 80;
-      heatPelletKgHr = pHeatTh / (4600 * 0.85);
-      if (simH > 0) s.pelletKg += heatPelletKgHr * simH;
-      copTxt = `${heatPelletKgHr.toFixed(2)} kg/h (${s.pelletKg.toFixed(1)} kg)`;
+    const mh = window.computeMultiHeat(demand, s.tempExt, s.minutes, null, s.dateStr);
+    pHeatTh = mh.pTh;
+    heatElecW = mh.elecW;
+    heatGasW = mh.gasW;
+    heatPelletKgHr = mh.pelletKgHr;
+    heatActiveSource = mh.source;
+    heatActiveTypes = mh.activeTypes;
+    copTxt = mh.copTxt;
+    if (simH > 0) {
+      if (heatGasW > 0) s.gasKwhLive += (heatGasW * simH) / 1000;
+      if (heatPelletKgHr > 0) s.pelletKg += heatPelletKgHr * simH;
     }
   } else if (en && window.brkOk('b_ac') && s.coolingActive) {
     const demand = Math.max(900, -(envW + winW) + solGainW + (s.tempInt - activeTarget) * 2000);
@@ -450,7 +573,7 @@ window.stepPhysics = function (dtReal) {
     }
   }
 
-  // 3. APPAREILS FIXES & TABLEAU DE PUISSANCE PAR DISJONCTEUR
+  // 3. APPAREILS FIXES
   const brkW = {
     b_solar: solarW, b_bat: 0, b_hob: 0, b_wash: 0, b_ev: 0,
     b_heat: Math.round(heatElecW), b_ac: Math.round(acElecW),
@@ -483,7 +606,7 @@ window.stepPhysics = function (dtReal) {
   const fixedLoad = brkW.b_hob + brkW.b_wash + brkW.b_heat + brkW.b_ac + brkW.b_spa + brkW.b_pool
     + brkW.b_oven + brkW.b_dw + brkW.b_dry + brkW.b_kitch + brkW.b_multi + brkW.b_light;
   let remSurplus = Math.max(0, solarW - fixedLoad);
-  const hcNow = window.isHcHour(s.minutes);
+  const hcNow = window.isHcHour(s.minutes, s.dateStr);
 
   // 4a. BALLON ECS 200L AVEC THERMOSTAT & PILOTAGE INTELLIGENT
   let ecsGasW = 0;
@@ -512,7 +635,7 @@ window.stepPhysics = function (dtReal) {
       } else if (s.ecsType === 'solar') {
         const solarTh = sunAlt > 8 ? Math.sin((sunAlt * Math.PI) / 180) * (1 - s.clouds / 110) * 1800 : 0;
         if (solarTh >= 350) {
-          brkW.b_ecs = 40; // Circulateur solaire thermique
+          brkW.b_ecs = 40;
           ecsThPower = solarTh;
         } else {
           const use = s.ecsPilot === 'router' ? Math.min(2500, remSurplus) : 2500;
@@ -529,11 +652,10 @@ window.stepPhysics = function (dtReal) {
     }
   }
   if (simH > 0) {
-    // 200L d'eau = 232.6 Wh/K
     s.ecsTemp = Math.max(10, Math.min(92, s.ecsTemp + ((ecsThPower - ecsLossW) * simH) / 232.6));
   }
 
-  // 4b. BORNE VE PILOTABLE (mise en pause si le V2H injecte sur la maison)
+  // 4b. BORNE VE PILOTABLE
   const v2hActiveNeed = s.v2hOn && s.evSoc > 20 && (s.offGrid || !hcNow);
   if (en && window.brkOk('b_ev') && s.evMode !== 'off' && s.evSoc < 100 && !v2hActiveNeed) {
     const evMax = Number(s.evMode);
@@ -574,7 +696,6 @@ window.stepPhysics = function (dtReal) {
   }
   s.shedActiveList = shedList;
 
-  // Vérification de surcharge sur chaque disjoncteur divisionnaire
   for (const [id, b] of Object.entries(s.breakers)) {
     if (b.row === 0) continue;
     if ((brkW[id] / 230) > b.rating * 1.05 && b.on && !b.tripped) {
@@ -583,7 +704,6 @@ window.stepPhysics = function (dtReal) {
     }
   }
 
-  // Pic de redémarrage à froid (Cold Load Pickup ×1.35 pendant 2 s)
   let totalLoad = brkW.b_hob + brkW.b_wash + brkW.b_heat + brkW.b_ac + brkW.b_spa + brkW.b_pool
     + brkW.b_oven + brkW.b_dw + brkW.b_dry + brkW.b_kitch + brkW.b_multi + brkW.b_light
     + brkW.b_ecs + brkW.b_ev;
@@ -633,7 +753,6 @@ window.stepPhysics = function (dtReal) {
   }
   brkW.b_bat = Math.abs(Math.round(batW));
 
-  // Mise à jour SOC batteries Enphase & VE 60 kWh
   if (simH > 0 && batCapWh > 0 && batW !== 0) {
     const eff = batW > 0 ? 0.948 : (1 / 0.948);
     s.batSoc = Math.max(0, Math.min(100, s.batSoc + ((batW * simH * eff) / batCapWh) * 100));
@@ -646,7 +765,6 @@ window.stepPhysics = function (dtReal) {
     }
   }
 
-  // Protection surcharge Linky (>1.5 s, ou >0.9 s sur pic de démarrage)
   if (!s.offGrid && en && gridW > s.linkyKva * 1000) {
     s.overloadSec += dtReal;
     if (s.overloadSec >= (inrushActive ? 0.9 : 1.5)) {
@@ -659,9 +777,8 @@ window.stepPhysics = function (dtReal) {
     s.overloadSec = 0;
   }
 
-  // Cumuls simulés Jour / Mois / Année
   if (simH > 0) {
-    const p = window.getSmartPrice(s.minutes);
+    const p = window.getSmartPrice(s.minutes, undefined, s.dateStr);
     const dSol = (solarW * simH) / 1000;
     const dLoad = (totalLoad * simH) / 1000;
     const dImp = (Math.max(0, gridW) * simH) / 1000;
@@ -696,6 +813,10 @@ window.stepPhysics = function (dtReal) {
     copTxt,
     heatW: brkW.b_heat,
     heatThW: Math.round(pHeatTh),
+    heatGasW: Math.round(heatGasW),
+    heatPelletKgHr,
+    heatActiveSource,
+    heatActiveTypes,
     acW: brkW.b_ac,
     ecsW: brkW.b_ecs,
     spaW: brkW.b_spa,
@@ -704,7 +825,7 @@ window.stepPhysics = function (dtReal) {
   };
 };
 
-/* ---------- Projections 24h & 12 Mois (Graphiques, Bilan, DPE, ROI) ---------- */
+/* ---------- Projections 24h & 12 Mois ---------- */
 
 window.simulateRepresentativeDay = function (dateStr, cloudOverride, initSoc, initTin, pvOverride, batOverride, annualMonthIdx) {
   const s = window.state;
@@ -722,10 +843,11 @@ window.simulateRepresentativeDay = function (dateStr, cloudOverride, initSoc, in
 
   const ppl = s.familyMode ? (s.adults + s.children) : 3;
   let ecsNeedWh = Math.max(1800, ppl * 1450);
+  let evHcHoursLeft = 4;
 
   for (let h = 0; h <= 24; h++) {
     const m = (h % 24) * 60;
-    const hc = window.isHcHour(m);
+    const hc = window.isHcHour(m, dateStr);
     const dw = (cloudOverride === null && s.dynamicWeather)
       ? window.calcDynamicWeather(s.city, dateStr, m)
       : null;
@@ -749,13 +871,13 @@ window.simulateRepresentativeDay = function (dateStr, cloudOverride, initSoc, in
     const hrTarget = window.getEffectiveTargetTemp(m).target;
 
     let hElecW = 0, hGasW = 0, hPelThW = 0, cW = 0;
-    if (s.heatType !== 'off' && sTin < hrTarget) {
-      const pTh = Math.min(10000, Math.max(600, loss));
-      if (s.heatType === 'pac') hElecW = pTh / window.getPacCop(te);
-      else if (s.heatType === 'gas') { hElecW = 70; hGasW = pTh / 0.98; }
-      else if (s.heatType === 'pellet') { hElecW = 80; hPelThW = pTh / 0.85; }
-      else hElecW = pTh;
-      sTin += (pTh - loss) / (vol * 32);
+    const hasAnyHeatDay = s.heatType !== 'off' || s.heatAuxType !== 'none';
+    if (hasAnyHeatDay && sTin < hrTarget) {
+      const mh = window.computeMultiHeat(Math.max(600, loss), te, m, annualMonthIdx, dateStr);
+      hElecW = mh.elecW;
+      hGasW = mh.gasW;
+      hPelThW = mh.pelletThW;
+      sTin += (mh.pTh - loss) / (vol * 32);
     } else if (s.acOn && sTin > hrTarget + 0.8) {
       const d = Math.max(800, -loss + 600);
       cW = d / 3.0;
@@ -782,7 +904,6 @@ window.simulateRepresentativeDay = function (dateStr, cloudOverride, initSoc, in
 
     let remSurp = Math.max(0, sw - (nonDpeW + vmcW + lightW + hElecW + cW));
 
-    // Répartition horaire ECS
     let ecsElecW = 0, ecsGasW = 0;
     if (h < 24 && ecsNeedWh > 50) {
       if (s.ecsType === 'gas') {
@@ -801,7 +922,7 @@ window.simulateRepresentativeDay = function (dateStr, cloudOverride, initSoc, in
             ecsElecW = Math.min(maxEcs, ecsNeedWh / copEcs); ecsNeedWh -= ecsElecW * copEcs;
           }
         } else if (s.ecsPilot === 'hc') {
-          if (hc && (h === 2 || h === 3 || h === 4)) {
+          if (hc) {
             ecsElecW = Math.min(maxEcs, ecsNeedWh / copEcs); ecsNeedWh -= ecsElecW * copEcs;
           }
         } else if (h === 13 || h === 19) {
@@ -810,14 +931,13 @@ window.simulateRepresentativeDay = function (dateStr, cloudOverride, initSoc, in
       }
     }
 
-    // Borne VE selon pilotage
     let evW = 0;
     if (s.evMode !== 'off') {
       const evMax = Number(s.evMode);
       if (s.evPilot === 'router') {
         if (remSurp >= 1400) { evW = Math.min(evMax, remSurp); remSurp -= evW; }
       } else if (s.evPilot === 'hc') {
-        if (hc && h >= 1 && h <= 4) evW = evMax;
+        if (hc && evHcHoursLeft > 0) { evW = evMax; evHcHoursLeft--; }
       } else if (h >= 19 && h <= 22) {
         evW = evMax;
       }
@@ -867,7 +987,7 @@ window.simulateRepresentativeDay = function (dateStr, cloudOverride, initSoc, in
       totLoad += lw / 1000;
       totImp += impKwh;
       totExp += expKwh;
-      totCost += impKwh * window.getSmartPrice(m, annualMonthIdx);
+      totCost += impKwh * window.getSmartPrice(m, annualMonthIdx, dateStr);
       totGas += (hGasW + ecsGasW) / 1000;
       totPel += hPelThW / 4600;
 
@@ -896,10 +1016,10 @@ window.computeAnnualProjection = function () {
   const key = [
     s.city, yr, s.panels, s.roofOrient, s.batteries, s.dpe, s.dpeRule,
     s.houseType, s.surface, s.tempTarget, s.thermoMode, s.tempEco,
-    s.heatType, s.acOn, s.windowOpen, s.shuttersClosed, s.vmcType,
+    s.heatType, s.heatAuxType, s.heatAuxMode, s.acOn, s.windowOpen, s.shuttersClosed, s.vmcType,
     s.familyMode, s.adults, s.children, s.hobRings, s.pool,
     s.jacuzzi, s.evMode, s.evPilot, s.v2hOn, s.fridge, s.boxWifi, s.vmc,
-    s.ecsType, s.ecsPilot, s.tariff, s.tempoColor, s.batGridChargeHC, s.shedderOn,
+    s.ecsType, s.ecsPilot, s.tariff, s.hcProfile, s.tempoColor, s.batGridChargeHC, s.shedderOn,
     s.linkyKva, s.sellPrice, s.gasPrice, s.pelletPrice
   ].join('|');
 
@@ -949,7 +1069,6 @@ window.computeAnnualProjection = function () {
     yTot.dpeGasKwh += dayRes.tot.dpeGasKwh * days;
     yTot.dpePelletKwh += dayRes.tot.dpePelletKwh * days;
 
-    // Référence sans solaire ni batterie pour calculer l'amortissement exact
     if (s.panels > 0 || s.batteries > 0) {
       const bRes = window.simulateRepresentativeDay(midDate, baseClouds[m], 0, s.tempTarget, 0, 0, m);
       baseTot.importKwh += bRes.tot.importKwh * days;
