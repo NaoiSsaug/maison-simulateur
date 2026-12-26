@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HéliHome V6.2 — Maison-Simulateur (Solaire, Smart Grid & Thermique)</title>
+  <title>HéliHome V6.3 — Maison-Simulateur (Solaire, Smart Grid & Bi-Énergie)</title>
   <style>
     :root {
       color-scheme: dark;
@@ -1011,9 +1011,9 @@
         <div class="brand-logo">☀️</div>
         <div>
           <div class="brand-title">
-            HéliHome V6.2 <span style="font-weight:500;color:var(--cyan);font-size:12px;">— Maison-Simulateur</span>
+            HéliHome V6.3 <span style="font-weight:500;color:var(--cyan);font-size:12px;">— Maison-Simulateur</span>
           </div>
-          <div class="brand-sub">SunPower · Enphase IQ 5P · Linky · Tempo & Délesteur · Volets, VMC DF & Météo</div>
+          <div class="brand-sub">SunPower · Enphase IQ 5P · Linky · Tempo & Délesteur · Multi-Chauffage & VMC DF</div>
         </div>
       </div>
 
@@ -1067,6 +1067,8 @@
         <select id="sel-scenario" onchange="applyScenario(this.value)">
           <option value="init_2026" selected>1er Janvier 2026 (00h00)</option>
           <option value="tempo_red">🔴 Tempo Jour Rouge (Arbitrage + V2H)</option>
+          <option value="hybrid_tempo">🔥 PAC + Relève Granulés (Tempo Rouge)</option>
+          <option value="hybrid_pac_gas">♻ PAC Hybride + Relève Gaz (&lt; 2°C)</option>
           <option value="shedder_6kva">🛡️ Test Délesteur 6 kVA (3 Plaques + VE)</option>
           <option value="dynamic_clouds">🌦️ Passages Nuageux Dynamiques (Mai)</option>
           <option value="eco_vmc_df">🪟 Hiver Optimisé (VMC DF + Éco + Volets)</option>
@@ -1743,130 +1745,33 @@
 
         <div class="card">
           <div class="card-hd"><span>🔥 Chauffage & ❄ Climatisation</span></div>
-          <select id="sel-heat" onchange="state.heatType=this.value; state.projCacheKey=''; syncAll();">
-            <option value="off">Chauffage Désactivé</option>
-            <option value="elec">Convecteurs électriques (COP 1.0)</option>
-            <option value="pac" selected>PAC Air-Eau (COP dynamique T°ext)</option>
-            <option value="gas">Chaudière Gaz condensation (98%)</option>
-            <option value="pellet">Poêle à granulés (80 W élec)</option>
-          </select>
-          <div class="app-item">
-            <div>
-              <div style="font-weight:600;">❄ Climatisation (Split)</div>
-              <div class="mono" style="font-size:10px;color:var(--text-muted);">Active si T_int &gt; cons. + 0.8 °C</div>
-            </div>
-            <button id="btn-ac" class="btn btn-cyan" onclick="toggleBool('acOn')">ON</button>
-          </div>
-          <div style="background:var(--bg-input);border:1px solid var(--border);border-radius:8px;padding:7px;font-size:11px;display:flex;flex-direction:column;gap:3px;">
-            <div class="row"><span style="color:var(--text-muted);">Pertes/Apports enveloppe</span><span id="tel-env" class="mono">0 W</span></div>
-            <div class="row"><span style="color:var(--text-muted);">Récupération VMC DF</span><span id="tel-vmc-save" class="mono" style="color:var(--cyan);">Simple Flux</span></div>
-            <div class="row"><span style="color:var(--text-muted);">Échange fenêtre</span><span id="tel-win" class="mono">0 W</span></div>
-            <div class="row"><span style="color:var(--text-muted);">Apports solaires passifs</span><span id="tel-solgain" class="mono" style="color:var(--amber);">0 W</span></div>
-            <div class="row"><span style="color:var(--text-muted);">Rendement / Combustible</span><span id="tel-cop" class="mono" style="color:var(--green);">—</span></div>
-          </div>
-        </div>
-
-        <div class="card" style="border-color:rgba(16,185,129,0.4);">
-          <div class="card-hd">
-            <span>🏷️ DPE Officiel Calculé (5 usages)</span>
-            <select id="sel-dpe-rule" style="font-size:10px;padding:2px 5px;" onchange="state.dpeRule=this.value; state.projCacheKey=''; syncAll();">
-              <option value="2026" selected>Règle 2026 (Élec ×1.9)</option>
-              <option value="2027">Règle 2027 (Élec ×1.7)</option>
-            </select>
-          </div>
-          <div class="dpe-grid">
-            <div class="dpe-box">
-              <div class="row">
-                <span style="font-size:10px;color:var(--text-muted);font-weight:700;">DPE FINAL</span>
-                <span id="dpe-badge-final" class="dpe-letter-big" style="background:#52b153;">B</span>
-              </div>
-              <div id="dpe-ep-txt" class="mono" style="font-size:11px;font-weight:700;color:#fff;">0 kWh_ep/m²/an</div>
-              <div id="dpe-ep-bars" style="display:flex;flex-direction:column;gap:2px;margin-top:2px;"></div>
-            </div>
-            <div class="dpe-box">
-              <div class="row">
-                <span style="font-size:10px;color:var(--text-muted);font-weight:700;">CLIMAT (GES)</span>
-                <span id="dpe-badge-ges" class="dpe-letter-big" style="background:#009c6d;">A</span>
-              </div>
-              <div id="dpe-ges-txt" class="mono" style="font-size:11px;font-weight:700;color:#fff;">0.0 kgCO₂/m²/an</div>
-              <div id="dpe-ges-bars" style="display:flex;flex-direction:column;gap:2px;margin-top:2px;"></div>
-            </div>
-          </div>
-          <div id="dpe-limit-note" style="font-size:10.5px;color:var(--text-muted);">Critère limitant : Énergie Primaire</div>
-        </div>
-      </div>
-
-      <!-- ==================== ONGLET 3 : SOLAIRE, SMART GRID & € ==================== -->
-      <div id="tab-energy" class="stab-body hidden">
-        <div class="card">
-          <div class="card-hd"><span>☀️ SunPower, Enphase IQ 5P & Linky</span></div>
           <div class="row">
-            <span class="ctrl-lbl">Panneaux 430 Wc (0–40)</span>
-            <div class="stepper">
-              <button class="big-step" onclick="stepVal('panels', -5, 0, 40)">−−</button>
-              <button onclick="stepVal('panels', -1, 0, 40)">−</button>
-              <input id="inp-panels" type="number" min="0" max="40" value="4" onchange="setVal('panels', this.value, 0, 40)" />
-              <button onclick="stepVal('panels', 1, 0, 40)">+</button>
-              <button class="big-step" onclick="stepVal('panels', 5, 0, 40)">++</button>
-            </div>
-          </div>
-          <div class="row">
-            <span class="ctrl-lbl">Orientation du toit</span>
-            <select id="sel-orient" onchange="state.roofOrient=this.value; state.projCacheKey=''; syncAll();">
-              <option value="south" selected>Plein Sud (pic midi)</option>
-              <option value="ew">Est-Ouest (matin & soir)</option>
-              <option value="flat">Toit plat (10°)</option>
+            <span class="ctrl-lbl">Principal</span>
+            <select id="sel-heat" style="max-width:215px;" onchange="state.heatType=this.value; state.projCacheKey=''; syncAll();">
+              <option value="off">Désactivé</option>
+              <option value="elec">Convecteurs électriques (COP 1)</option>
+              <option value="pac" selected>PAC Air-Eau (COP dynamique)</option>
+              <option value="gas">Chaudière Gaz condensation (98%)</option>
+              <option value="pellet">Poêle à granulés (80 W élec)</option>
             </select>
           </div>
           <div class="row">
-            <span class="ctrl-lbl">Batteries IQ 5P (0–6)</span>
-            <div class="stepper">
-              <button onclick="stepVal('batteries', -1, 0, 6)">−</button>
-              <input id="inp-batteries" type="number" min="0" max="6" value="0" onchange="setVal('batteries', this.value, 0, 6)" />
-              <button onclick="stepVal('batteries', 1, 0, 6)">+</button>
-            </div>
-          </div>
-          <div class="row">
-            <span class="ctrl-lbl">Stock batterie (% / kWh)</span>
-            <div style="display:flex;gap:4px;align-items:center;">
-              <input id="inp-batSoc" type="number" min="0" max="100" value="50" style="width:46px;text-align:center;" onchange="setVal('batSoc', this.value, 0, 100)" />
-              <span class="ctrl-lbl">%</span>
-              <input id="inp-batKwh" type="number" step="0.5" min="0" max="30" value="0.0" style="width:52px;text-align:center;" onchange="setBatKwh(this.value)" />
-              <span class="ctrl-lbl">kWh</span>
-            </div>
-          </div>
-          <div class="row">
-            <span class="ctrl-lbl">Puissance Linky</span>
-            <select id="sel-kva" onchange="state.linkyKva=Number(this.value); state.projCacheKey=''; syncAll();">
-              <option value="3">3 kVA (15 A)</option>
-              <option value="6" selected>6 kVA (30 A)</option>
-              <option value="9">9 kVA (45 A)</option>
-              <option value="12">12 kVA (60 A)</option>
-              <option value="15">15 kVA (75 A)</option>
-              <option value="18">18 kVA (90 A)</option>
-              <option value="36">36 kVA (Tri)</option>
+            <span class="ctrl-lbl">Appoint / Relève</span>
+            <select id="sel-heat-aux" style="max-width:215px;" onchange="state.heatAuxType=this.value; state.projCacheKey=''; syncAll();">
+              <option value="none" selected>Aucun (mono-énergie)</option>
+              <option value="elec">Convecteurs électriques</option>
+              <option value="pac">PAC Air-Eau</option>
+              <option value="gas">Chaudière Gaz (Relève)</option>
+              <option value="pellet">Poêle à granulés (Relève)</option>
             </select>
           </div>
-          <button id="btn-backup" class="btn btn-amber" style="width:100%;" onclick="toggleBackup()">⚡ Coupure Réseau ENEDIS (Mode Backup)</button>
-        </div>
-
-        <div class="card" style="border-color:rgba(56,189,248,0.38);">
-          <div class="card-hd">
-            <span>🧠 Smart Grid : Tempo & Délesteur</span>
-            <span id="lbl-live-price" class="mono" style="font-size:10.5px;color:#fbbf24;">0.202 €/kWh</span>
-          </div>
-          <div class="row">
-            <span class="ctrl-lbl">Offre Tarifaire</span>
-            <select id="sel-tariff-smart" onchange="setTariffSmart(this.value)">
-              <option value="base" selected>Tarif Base (Fixe)</option>
-              <option value="hphc">Heures Pleines / Creuses</option>
-              <option value="tempo">EDF Tempo (Bleu/Blanc/Rouge)</option>
+          <div id="row-heat-aux-mode" class="row hidden">
+            <span class="ctrl-lbl" style="color:var(--cyan);">Règle de relève</span>
+            <select id="sel-heat-aux-mode" style="max-width:215px;" onchange="state.heatAuxMode=this.value; state.projCacheKey=''; syncAll();">
+              <option value="cold" selected>Grand Froid (T°ext &lt; 2°C)</option>
+              <option value="tempo_red">Tempo Rouge / Heures Pleines</option>
+              <option value="hybrid">Partage 50/50 + Renfort</option>
             </select>
-          </div>
-          <div id="box-tempo-days" class="tempo-pills hidden">
-            <button id="tbtn-blue" class="tempo-btn" onclick="setTempoColor('blue')">🔵 Bleu<br /><span style="font-size:9px;opacity:0.85;">0.13 / 0.16€</span></button>
-            <button id="tbtn-white" class="tempo-btn" onclick="setTempoColor('white')">⚪ Blanc<br /><span style="font-size:9px;opacity:0.85;">0.14 / 0.18€</span></button>
-            <button id="tbtn-red" class="tempo-btn" onclick="setTempoColor('red')">🔴 Rouge<br /><span style="font-size:9px;opacity:0.85;">0.15 / 0.66€</span></button>
           </div>
           <div class="app-item">
             <div>
@@ -1953,11 +1858,11 @@
   </main>
 
   <!-- Chargement ordonné des modules JavaScript -->
-  <script src="js/config.js?v=6.22"></script>
-  <script src="js/state.js?v=6.22"></script>
-  <script src="js/physics.js?v=6.22"></script>
-  <script src="js/charts.js?v=6.22"></script>
-  <script src="js/ui.js?v=6.22"></script>
-  <script src="js/main.js?v=6.22"></script>
+  <script src="js/config.js?v=6.30"></script>
+  <script src="js/state.js?v=6.30"></script>
+  <script src="js/physics.js?v=6.30"></script>
+  <script src="js/charts.js?v=6.30"></script>
+  <script src="js/ui.js?v=6.30"></script>
+  <script src="js/main.js?v=6.30"></script>
 </body>
 </html>
