@@ -337,4 +337,644 @@ window.renderDinPanel = function () {
           <div class="mono" style="font-size:11px;color:${active ? '#fde68a' : '#94a3b8'};">
             ${!s.shedderOn
               ? 'Désactivé — En cas de dépassement, le disjoncteur Linky saute après 1.5 s'
-              : (active ? `⚡ DÉLESTAGE ACTIF : ${list.join(', ')} coupé(s) temporairement` : `✅ En veille (${Math.round(s.linkyKva * 880
+              : (active ? `⚡ DÉLESTAGE ACTIF : ${list.join(', ')} coupé(s) temporairement` : `✅ En veille (${Math.round(s.linkyKva * 880)} W max) — Aucun circuit délesté`)}
+          </div>
+        </div>
+      </div>
+      <button class="btn ${s.shedderOn ? 'btn-cyan' : ''}" onclick="toggleShedder()" style="padding:5px 12px;font-size:11.5px;">
+        ${s.shedderOn ? 'Délesteur : ON' : 'Activer le Délesteur'}
+      </button>
+    `;
+  }
+
+  // Disjoncteur de branchement AGCP
+  const agcpEl = document.getElementById('din-agcp-status');
+  if (agcpEl) {
+    const amps = (Math.abs(L.gridW) / 230).toFixed(1);
+    const maxA = Math.round((s.linkyKva * 1000) / 230);
+    agcpEl.innerHTML = `
+      <div>
+        <div style="font-weight:800;font-size:12.5px;">⚡ AGCP 500 mA — Disjoncteur Général</div>
+        <div class="mono" style="font-size:11px;color:var(--text-muted);">${amps} A / ${maxA} A (${s.linkyKva} kVA) · ${s.offGrid ? 'Hors réseau' : (s.linkyTripped ? 'DISJONCTÉ' : 'ENEDIS')}</div>
+      </div>
+      <button class="btn ${s.agcpOn && !s.linkyTripped ? 'btn-green' : 'btn-red'}" onclick="toggleAGCP()">
+        ${s.linkyTripped ? '🔄 Réarmer' : (s.agcpOn ? 'I — FERMÉ' : 'O — OUVERT')}
+      </button>
+    `;
+  }
+
+  // Rangées NF C 15-100 (0 = Production Enphase, 1..3 = Différentiels 30 mA)
+  const container = document.getElementById('din-rails-container');
+  if (!container) return;
+
+  const shedSet = new Set(L.shedList || []);
+  const rowTitles = {
+    0: '☀️ Rangée Production & Stockage Enphase IQ',
+    1: '🔌 Rangée 1 — Différentiel 30 mA Type A (63 A)',
+    2: '🔥 Rangée 2 — Différentiel 30 mA Type AC (63 A)',
+    3: '🏠 Rangée 3 — Différentiel 30 mA Type AC (40 A)'
+  };
+
+  let html = '';
+  [0, 1, 2, 3].forEach(rowNum => {
+    const brks = Object.entries(s.breakers).filter(([, b]) => b.row === rowNum);
+    let modsHtml = '';
+
+    if (rowNum > 0) {
+      const rcd = s.rcds[rowNum];
+      const rState = rcd.tripped ? 'tripped' : (rcd.on ? 'on' : 'off');
+      modsHtml += `
+        <div class="din-mod rcd ${rState}" onclick="toggleRcd(${rowNum})">
+          <div class="din-mod-hd">
+            <span style="color:var(--cyan);">DDR 30mA</span>
+            <button class="btn-test-t" title="Tester le différentiel" onclick="event.stopPropagation(); testRcd(${rowNum});">T</button>
+          </div>
+          <div style="font-size:10px;color:var(--text-muted);line-height:1.25;">${rcd.name}</div>
+          <div class="din-switch ${rState}">${rcd.tripped ? 'DÉCLENCHÉ' : (rcd.on ? 'ON' : 'OFF')}</div>
+        </div>
+      `;
+    }
+
+    brks.forEach(([id, b]) => {
+      const w = (L.brkW && L.brkW[id]) || 0;
+      const a = (w / 230).toFixed(1);
+      const isShed = shedSet.has(b.name) || (id === 'b_ev' && shedSet.has('Borne VE'))
+        || (id === 'b_ecs' && shedSet.has('Chauffe-eau')) || (id === 'b_spa' && shedSet.has('Jacuzzi'));
+      const bState = b.tripped ? 'tripped' : (b.on ? (isShed ? 'shed' : 'on') : 'off');
+      modsHtml += `
+        <div class="din-mod ${bState}" onclick="toggleBrk('${id}')">
+          <div class="din-mod-hd">
+            <span class="mono" style="color:#e2e8f0;">${b.lbl}</span>
+            <span class="mono" style="color:${w > 0 ? '#38bdf8' : '#64748b'};">${a} A</span>
+          </div>
+          <div style="font-size:10.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${b.name}</div>
+          <div class="mono" style="font-size:10px;color:${isShed ? '#fbbf24' : 'var(--text-muted)'};">${isShed ? '🛡️ DÉLESTÉ' : `${w} W`}</div>
+          <div class="din-switch ${b.tripped ? 'tripped' : (b.on ? 'on' : 'off')}">${b.tripped ? 'SURCH.' : (b.on ? 'I' : 'O')}</div>
+        </div>
+      `;
+    });
+
+    html += `
+      <div class="din-rail-row">
+        <div class="din-rail-title"><span>${rowTitles[rowNum]}</span></div>
+        <div class="din-modules">${modsHtml}</div>
+      </div>
+    `;
+  });
+
+  container.innerHTML = html;
+};
+
+/* ---------- 3. Rendu du widget DPE Officiel ---------- */
+
+window.renderDpeWidget = function () {
+  const R = window.state.annualProj.dpeRes;
+  if (!R) return;
+
+  const bFin = document.getElementById('dpe-badge-final');
+  const bGes = document.getElementById('dpe-badge-ges');
+  if (!bFin || !bGes) return;
+
+  bFin.textContent = R.letter;
+  bFin.style.background = window.CONFIG.dpeColors[R.letter];
+  bFin.style.color = R.letter === 'D' ? '#0f172a' : '#fff';
+
+  bGes.textContent = R.gesLetter;
+  bGes.style.background = window.CONFIG.dpeColors[R.gesLetter];
+  bGes.style.color = R.gesLetter === 'D' ? '#0f172a' : '#fff';
+
+  setElText('dpe-ep-txt', `${Math.round(R.epPerM2)} kWh_ep/m²/an`);
+  setElText('dpe-ges-txt', `${R.gesPerM2.toFixed(1)} kgCO₂/m²/an`);
+  setElText('dpe-limit-note', `Critère limitant : ${R.limiting} (Énergie ${R.epLetter} / Climat ${R.gesLetter}). Hors four, VE, piscine & jacuzzi.`);
+
+  let epHtml = '', gesHtml = '';
+  window.CONFIG.dpeLetters.forEach((ltr, idx) => {
+    const w = 34 + idx * 10;
+    const col = window.CONFIG.dpeColors[ltr];
+    const tc = ltr === 'D' ? '#0f172a' : '#fff';
+    epHtml += `<div class="dpe-bar-row"><div class="dpe-pill ${ltr === R.epLetter ? 'active' : 'dim'}" style="width:${w}%;background:${col};color:${tc};">${ltr}</div></div>`;
+    gesHtml += `<div class="dpe-bar-row"><div class="dpe-pill ${ltr === R.gesLetter ? 'active' : 'dim'}" style="width:${w}%;background:${col};color:${tc};">${ltr}</div></div>`;
+  });
+  const epBars = document.getElementById('dpe-ep-bars');
+  const gesBars = document.getElementById('dpe-ges-bars');
+  if (epBars) epBars.innerHTML = epHtml;
+  if (gesBars) gesBars.innerHTML = gesHtml;
+};
+
+/* ---------- 4. Synchronisation Barre Supérieure & Panneau Latéral ---------- */
+
+window.renderSidebar = function () {
+  const s = window.state;
+  const L = s.live;
+
+  // Barre supérieure (Horloge, date, ville, vitesse, bouton famille)
+  setElText('clock-display', window.formatClock(s.minutes));
+  setElVal('rng-time', Math.floor(s.minutes));
+  setElVal('inp-date', s.dateStr);
+  setElVal('sel-city', s.city);
+  setElVal('sel-speed', s.speed);
+  setElText('play-ico', s.playing ? '⏸' : '▶');
+  setElText('play-txt', s.playing ? 'Pause' : 'Simuler');
+
+  const btnFamTop = document.getElementById('btn-family-top');
+  if (btnFamTop) {
+    btnFamTop.className = `btn ${s.familyMode ? 'btn-cyan' : ''}`;
+    btnFamTop.textContent = s.familyMode ? `👨‍👩‍👧‍👦 Famille (${s.adults}A+${s.children}E)` : '👨‍👩‍👧‍👦 Vie normale';
+  }
+
+  // Bannière d'alerte Disjonction / Pic de démarrage à froid
+  const ab = document.getElementById('alert-banner');
+  if (ab) {
+    if (s.linkyTripped) {
+      ab.classList.add('show');
+      setElText('alert-msg', s.lastTripReason === 'inrush_linky'
+        ? `⚡ PIC DE REDÉMARRAGE À FROID (×1.35) — Linky > ${s.linkyKva} kVA ! Coupez des charges avant de réarmer.`
+        : `⚡ DISJONCTION LINKY — Soutirage > ${s.linkyKva} kVA ! Activez le Délesteur ou coupez une charge puis réarmez.`);
+    } else if (s.backupTripped) {
+      ab.classList.add('show');
+      setElText('alert-msg', s.lastTripReason === 'inrush_backup'
+        ? `⚡ PIC DE REDÉMARRAGE BACKUP (×1.35) — Délestez circuit par circuit avant de réarmer !`
+        : `⚡ SURCHARGE BACKUP ENPHASE — Demande > ${(s.batteries * 3.84).toFixed(2)} kW. Délestez puis réarmez !`);
+    } else {
+      ab.classList.remove('show');
+    }
+  }
+
+  // --- ONGLET 1 : FAMILLE & APPAREILS ---
+  const bFam = document.getElementById('btn-family-card');
+  if (bFam) {
+    bFam.textContent = s.familyMode ? 'ACTIVE' : 'OFF';
+    bFam.className = `btn ${s.familyMode ? 'btn-cyan' : ''}`;
+  }
+  setElVal('inp-adults', s.adults);
+  setElVal('inp-children', s.children);
+  setElText('lbl-fam-activity', s.familyMode ? s.familyActivity : 'Désactivée (contrôle manuel)');
+
+  // ECS 200L
+  setElVal('sel-ecs-type', s.ecsType);
+  setElVal('sel-ecs-pilot', s.ecsPilot);
+  setElVal('inp-ecsTarget', s.ecsTarget);
+  setElText('lbl-ecs-live', `${s.ecsTemp.toFixed(1)} °C (${L.ecsW > 0 ? `Chauffe ${L.ecsW} W` : 'En veille 0 W'})`);
+  const ecsHint = document.getElementById('lbl-ecs-hint');
+  if (ecsHint) {
+    if (s.ecsTarget < 50) { ecsHint.textContent = '⚠ Risque légionelle (< 50°C)'; ecsHint.style.color = '#f87171'; }
+    else if (s.ecsTarget <= 58) { ecsHint.textContent = '✅ Optimal (anti-légionelle & anti-calcaire)'; ecsHint.style.color = '#34d399'; }
+    else { ecsHint.textContent = '⚠ Accélère l’entartrage (> 58°C)'; ecsHint.style.color = '#fbbf24'; }
+  }
+
+  // Plaques & appareils booléens
+  setElVal('sel-hob', s.hobRings);
+  const toggles = [
+    ['oven', 'btn-oven'], ['dishwasher', 'btn-dw'], ['kettle', 'btn-kettle'],
+    ['washer', 'btn-washer'], ['dryer', 'btn-dryer'], ['pool', 'btn-pool'],
+    ['jacuzzi', 'btn-spa'], ['fridge', 'btn-fridge'], ['boxWifi', 'btn-box'],
+    ['vmc', 'btn-vmc'], ['tv', 'btn-tv'], ['pc', 'btn-pc'], ['led', 'btn-led'],
+    ['acOn', 'btn-ac']
+  ];
+  toggles.forEach(([key, btnId]) => {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    btn.textContent = s[key] ? 'ON' : 'OFF';
+    btn.className = `btn ${s[key] ? 'btn-cyan' : ''}`;
+  });
+
+  // Borne VE & V2H
+  setElVal('sel-ev', s.evMode);
+  setElVal('sel-ev-pilot', s.evPilot);
+  const bV2h = document.getElementById('btn-v2h');
+  if (bV2h) {
+    bV2h.textContent = s.v2hOn ? 'ON' : 'OFF';
+    bV2h.className = `btn ${s.v2hOn ? 'btn-cyan' : ''}`;
+  }
+  setElVal('inp-evSoc', Math.round(s.evSoc));
+  const v2hTxt = document.getElementById('v2h-status-txt');
+  if (v2hTxt) {
+    const kwhEv = (s.evSoc / 100) * 60;
+    if (L.v2hW > 0) {
+      v2hTxt.style.color = '#38bdf8';
+      v2hTxt.textContent = `⚡ Injection V2H : −${L.v2hW} W (${kwhEv.toFixed(1)} kWh restants)`;
+    } else if (L.brkW && L.brkW.b_ev > 0) {
+      v2hTxt.style.color = '#f59e0b';
+      v2hTxt.textContent = `🔌 Charge VE : +${L.brkW.b_ev} W (${kwhEv.toFixed(1)} / 60 kWh)`;
+    } else {
+      v2hTxt.style.color = 'var(--text-muted)';
+      v2hTxt.textContent = `${kwhEv.toFixed(1)} kWh stockés (≈ ${(kwhEv / 5).toFixed(1)} batteries IQ 5P)`;
+    }
+  }
+  setElText('lbl-spa-live', s.jacuzzi ? `${s.spaTemp.toFixed(1)} °C · ${L.spaW} W` : 'Désactivé (consigne fixe 38 °C)');
+
+  // --- ONGLET 2 : THERMIQUE & DPE ---
+  setElVal('sel-dpe', s.dpe);
+  setElVal('sel-house-type', s.houseType);
+  setElVal('inp-surface', s.surface);
+  const bWin = document.getElementById('btn-win');
+  if (bWin) {
+    bWin.textContent = s.windowOpen ? 'OUVERTE' : 'FERMÉE';
+    bWin.className = `btn ${s.windowOpen ? 'btn-amber' : ''}`;
+  }
+
+  setElVal('inp-tempTarget', s.tempTarget);
+  setElVal('inp-tempExt', Math.round(s.tempExt));
+  setElVal('inp-clouds', s.clouds);
+  const chkAuto = document.getElementById('chk-auto-ext');
+  if (chkAuto) chkAuto.checked = s.autoTemp;
+  setElVal('sel-heat', s.heatType);
+  setElVal('sel-dpe-rule', s.dpeRule);
+
+  setElText('tel-env', `${L.envW >= 0 ? '−' : '+'}${Math.abs(L.envW)} W`);
+  setElText('tel-win', `${L.winW >= 0 ? '−' : '+'}${Math.abs(L.winW)} W`);
+  setElText('tel-solgain', `+${L.solGainW} W`);
+  setElText('tel-cop', L.copTxt);
+
+  window.renderDpeWidget();
+
+  // --- ONGLET 3 : SOLAIRE, SMART GRID, BILAN & ROI ---
+  setElVal('inp-panels', s.panels);
+  setElVal('sel-orient', s.roofOrient);
+  setElVal('inp-batteries', s.batteries);
+  setElVal('inp-batSoc', Math.round(s.batSoc));
+  setElVal('inp-batKwh', ((s.batSoc / 100) * s.batteries * 5).toFixed(1));
+  setElVal('sel-kva', s.linkyKva);
+
+  const bk = document.getElementById('btn-backup');
+  if (bk) {
+    bk.textContent = s.offGrid ? '⚡ Coupure Active — Revenir sur ENEDIS' : '⚡ Coupure Réseau ENEDIS (Mode Backup)';
+    bk.className = s.offGrid ? 'btn btn-red' : 'btn btn-amber';
+  }
+
+  // Smart Grid : Tempo, Arbitrage HC & Délesteur
+  setElVal('sel-tariff-smart', s.tariff);
+  const curPrice = window.getSmartPrice(s.minutes);
+  const hcTag = window.isHcHour(s.minutes) ? 'HC' : 'HP';
+  const lblP = document.getElementById('lbl-live-price');
+  if (lblP) {
+    lblP.textContent = `${curPrice.toFixed(3)} €/kWh (${s.tariff === 'base' ? 'Base' : hcTag})`;
+    lblP.style.color = curPrice > 0.40 ? '#f87171' : (curPrice < 0.16 ? '#34d399' : '#fbbf24');
+  }
+
+  const boxTempo = document.getElementById('box-tempo-days');
+  if (boxTempo) {
+    boxTempo.classList.toggle('hidden', s.tariff !== 'tempo');
+    ['blue', 'white', 'red'].forEach(c => {
+      const b = document.getElementById(`tbtn-${c}`);
+      if (b) b.className = `tempo-btn${s.tempoColor === c ? ` active-${c}` : ''}`;
+    });
+  }
+
+  const bHc = document.getElementById('btn-bat-hc');
+  if (bHc) {
+    bHc.textContent = s.batGridChargeHC ? 'ON' : 'OFF';
+    bHc.className = `btn ${s.batGridChargeHC ? 'btn-cyan' : ''}`;
+  }
+  const bShed = document.getElementById('btn-shedder');
+  if (bShed) {
+    bShed.textContent = s.shedderOn ? 'ON' : 'OFF';
+    bShed.className = `btn ${s.shedderOn ? 'btn-cyan' : ''}`;
+  }
+  const shedBox = document.getElementById('shed-status-txt');
+  if (shedBox) {
+    const list = L.shedList || [];
+    if (!s.shedderOn) {
+      shedBox.className = 'shed-badge';
+      shedBox.textContent = 'Délesteur inactif — Risque de disjonction Linky';
+    } else if (list.length > 0) {
+      shedBox.className = 'shed-badge active';
+      shedBox.textContent = `⚡ Délestage actif : ${list.join(', ')}`;
+    } else {
+      shedBox.className = 'shed-badge';
+      shedBox.textContent = `✅ Actif en veille (seuil ${(s.linkyKva * 0.88).toFixed(2)} kVA)`;
+    }
+  }
+
+  // Bilan Énergétique & Facture Nette (Jour / Mois / Année)
+  ['day', 'month', 'year'].forEach(p => {
+    const el = document.getElementById(`bp-${p}`);
+    if (el) el.classList.toggle('active', s.bilanPeriod === p);
+  });
+  setElVal('sel-bilan-mode', s.bilanMode);
+
+  const dp = window.getDateParts(s.dateStr);
+  let d, scopeTxt, dec = 1, daysFrac = 1 / 365;
+  if (s.bilanMode === 'sim') {
+    if (s.bilanPeriod === 'day') {
+      d = s.daily; dec = 2; daysFrac = 1 / 365;
+      scopeTxt = `Cumul du ${window.formatDateFR(s.dateStr)}`;
+    } else if (s.bilanPeriod === 'month') {
+      d = s.monthly; dec = 1; daysFrac = s.monthly.days / 365;
+      scopeTxt = `Cumul ${window.MONTH_NAMES[dp.m]} ${dp.y} (${s.monthly.days} j simulé${s.monthly.days > 1 ? 's' : ''})`;
+    } else {
+      d = s.yearly; dec = 1; daysFrac = s.yearly.days / 365;
+      scopeTxt = `Cumul Année ${dp.y} (${s.yearly.days} j simulé${s.yearly.days > 1 ? 's' : ''})`;
+    }
+  } else {
+    if (s.bilanPeriod === 'day') {
+      d = s.series24hTot; dec = 1; daysFrac = 1 / 365;
+      scopeTxt = `Projection 24h · ${window.formatDateFR(s.dateStr)}`;
+    } else if (s.bilanPeriod === 'month') {
+      const mp = s.annualProj.months[dp.m] || s.series24hTot;
+      d = mp; dec = 0; daysFrac = (mp.days || 30) / 365;
+      scopeTxt = `Projection mois complet · ${window.MONTH_NAMES[dp.m]} ${dp.y} (${mp.days || 30} j)`;
+    } else {
+      d = s.annualProj.yearTot; dec = 0; daysFrac = 1;
+      scopeTxt = `Projection année complète · ${dp.y} (365 j)`;
+    }
+  }
+
+  const autoC = d.solarKwh > 0.01 ? Math.min(100, ((d.solarKwh - d.exportKwh) / d.solarKwh) * 100) : 0;
+  const auton = d.loadKwh > 0.01 ? Math.max(0, Math.min(100, ((d.loadKwh - d.importKwh) / d.loadKwh) * 100)) : 100;
+  const brk = window.calcNetCostBreakdown(d, daysFrac);
+  const dFmt = dec === 0 ? 0 : 2;
+
+  setElText('b-scope-lbl', scopeTxt);
+  setElText('b-auto', `${Math.round(autoC)} %`);
+  setElText('b-auton', `${Math.round(auton)} %`);
+  setElText('b-sol', `${d.solarKwh.toFixed(dec)} kWh`);
+  setElText('b-load', `${d.loadKwh.toFixed(dec)} kWh`);
+  setElText('b-imp', `${d.importKwh.toFixed(dec)} kWh`);
+  setElText('b-exp', `${d.exportKwh.toFixed(dec)} kWh (+${brk.expRev.toFixed(dFmt)}€)`);
+
+  const fuelBox = document.getElementById('box-b-fuel');
+  if (fuelBox) {
+    if ((d.gasKwh || 0) > 0.05 || (d.pelletKg || 0) > 0.05) {
+      fuelBox.style.display = 'block';
+      if ((d.gasKwh || 0) >= (d.pelletKg || 0)) {
+        setElText('b-fuel-lbl', '🔵 Consommation Gaz');
+        setElText('b-fuel-val', `${d.gasKwh.toFixed(dec)} kWh (${brk.gasCost.toFixed(dFmt)} €)`);
+      } else {
+        const sacs = d.pelletKg / 15;
+        setElText('b-fuel-lbl', '🪵 Granulés bois');
+        setElText('b-fuel-val', `${d.pelletKg.toFixed(dec)} kg · ${sacs.toFixed(1)} sacs (${brk.pelletCost.toFixed(dFmt)} €)`);
+      }
+    } else {
+      fuelBox.style.display = 'none';
+    }
+  }
+
+  setElText('b-cost', `${brk.net.toFixed(dFmt)} €`);
+  setElText('b-cost-detail',
+    `Élec ${brk.elecCost.toFixed(dFmt)}€ · Abon. ${(brk.subElec + brk.subGas).toFixed(dFmt)}€`
+    + (brk.gasCost + brk.pelletCost > 0.01 ? ` · Combust. ${(brk.gasCost + brk.pelletCost).toFixed(dFmt)}€` : '')
+    + (brk.expRev > 0.01 ? ` · OA −${brk.expRev.toFixed(dFmt)}€` : ''));
+
+  // Tarifs & Rentabilité Solaire (ROI)
+  setElVal('inp-sellPrice', s.sellPrice);
+  setElVal('inp-gasPrice', s.gasPrice);
+  setElVal('inp-pelletPrice', s.pelletPrice);
+  setElVal('inp-pvCost', s.pvUnitCost);
+  setElVal('inp-batCost', s.batUnitCost);
+  setElText('lbl-bag-eur', `${(s.pelletPrice * 15).toFixed(1)}€`);
+
+  const capex = s.panels * s.pvUnitCost + s.batteries * s.batUnitCost;
+  const curYrNet = window.calcNetCostBreakdown(s.annualProj.yearTot, 1).net;
+  const saveYr = Math.max(0, s.annualProj.baselineNetYr - curYrNet);
+  setElText('roi-capex', `${capex.toLocaleString('fr-FR')} €`);
+  setElText('roi-save', `+${Math.round(saveYr)} €/an`);
+  setElText('roi-years', capex === 0
+    ? 'Aucun matériel solaire/batterie'
+    : (saveYr > 15 ? `${(capex / saveYr).toFixed(1)} ans` : '> 50 ans (non rentable)'));
+};
+
+/* ---------- 5. Synchronisation globale ---------- */
+
+window.syncAll = function () {
+  window.stepPhysics(0);
+  window.compute24hSeries();
+  window.renderHouseSvg();
+  window.renderSidebar();
+  window.renderDinPanel();
+  window.drawMiniChart();
+  if (window.state.view === 'chart') window.drawBigChart();
+};
+
+/* ---------- 6. Actions & Interactions utilisateur ---------- */
+
+window.switchView = function (v) {
+  window.state.view = v;
+  ['house', 'panel', 'chart'].forEach(id => {
+    document.getElementById(`view-${id}`)?.classList.toggle('hidden', id !== v);
+    document.getElementById(`vtab-${id}`)?.classList.toggle('active', id === v);
+  });
+  if (v === 'chart') {
+    window.compute24hSeries();
+    window.drawBigChart();
+  } else if (v === 'panel') {
+    window.renderDinPanel();
+  } else {
+    window.drawMiniChart();
+  }
+};
+
+window.switchTab = function (t) {
+  window.state.activeTab = t;
+  ['apps', 'therm', 'energy'].forEach(id => {
+    document.getElementById(`tab-${id}`)?.classList.toggle('hidden', id !== t);
+    document.getElementById(`stab-${id}`)?.classList.toggle('active', id === t);
+  });
+};
+
+window.toggleMiniChart = function () {
+  const s = window.state;
+  s.miniChartOpen = !s.miniChartOpen;
+  document.getElementById('mini-chart-body')?.classList.toggle('hidden', !s.miniChartOpen);
+  setElText('btn-toggle-mini', s.miniChartOpen ? '▾ Réduire' : '▸ Afficher le graphique');
+  if (s.miniChartOpen) window.drawMiniChart();
+};
+
+window.setChartMode = function (mode) {
+  window.state.chartMode = mode;
+  window.state.hoverIdx = -1;
+  document.getElementById('cm-24h')?.classList.toggle('active', mode === '24h');
+  document.getElementById('cm-year')?.classList.toggle('active', mode === 'year');
+  document.getElementById('chart-24h-checks')?.classList.toggle('hidden', mode !== '24h');
+  document.getElementById('big-chart-tooltip')?.classList.add('hidden');
+  window.updateChartKpis();
+  window.drawBigChart();
+};
+
+window.setBilanPeriod = function (p) {
+  window.state.bilanPeriod = p;
+  window.renderSidebar();
+};
+
+window.togglePlay = function () {
+  window.state.playing = !window.state.playing;
+  window.renderSidebar();
+};
+
+window.toggleFamilyMode = function () {
+  window.state.familyMode = !window.state.familyMode;
+  window.state.projCacheKey = '';
+  window.syncAll();
+};
+
+window.stepVal = function (key, delta, min, max) {
+  const s = window.state;
+  const prevBat = s.batteries;
+  s[key] = Math.max(min, Math.min(max, Math.round((Number(s[key]) || 0) + delta)));
+  if (key === 'tempExt') s.autoTemp = false;
+  if (key === 'batteries' && prevBat === 0 && s.batteries > 0 && s.batSoc <= 0) s.batSoc = 50;
+  s.projCacheKey = '';
+  window.syncAll();
+};
+
+window.setVal = function (key, val, min, max) {
+  const n = Number(val);
+  if (!Number.isNaN(n)) {
+    const prevBat = window.state.batteries;
+    window.state[key] = Math.max(min, Math.min(max, Math.round(n)));
+    if (key === 'tempExt') window.state.autoTemp = false;
+    if (key === 'batteries' && prevBat === 0 && window.state.batteries > 0 && window.state.batSoc <= 0) window.state.batSoc = 50;
+  }
+  window.state.projCacheKey = '';
+  window.syncAll();
+};
+
+window.setFloatVal = function (key, val, min, max) {
+  const n = Number(val);
+  if (!Number.isNaN(n)) window.state[key] = Math.max(min, Math.min(max, n));
+  window.state.projCacheKey = '';
+  window.syncAll();
+};
+
+window.setBatKwh = function (val) {
+  const s = window.state;
+  const cap = s.batteries * 5;
+  const n = Number(val);
+  if (cap > 0 && !Number.isNaN(n)) {
+    s.batSoc = Math.max(0, Math.min(100, (n / cap) * 100));
+  }
+  window.syncAll();
+};
+
+window.cycleHob = function () {
+  window.state.hobRings = (window.state.hobRings + 1) % 5;
+  window.state.projCacheKey = '';
+  window.syncAll();
+};
+
+window.cycleEV = function () {
+  const arr = ['off', '3700', '7400'];
+  window.state.evMode = arr[(arr.indexOf(window.state.evMode) + 1) % 3];
+  window.state.projCacheKey = '';
+  window.syncAll();
+};
+
+window.cycleHeatQuick = function () {
+  const arr = ['off', 'elec', 'pac', 'gas', 'pellet'];
+  window.state.heatType = arr[(arr.indexOf(window.state.heatType) + 1) % 5];
+  window.state.projCacheKey = '';
+  window.syncAll();
+};
+
+window.toggleBool = function (k) {
+  window.state[k] = !window.state[k];
+  window.state.projCacheKey = '';
+  window.syncAll();
+};
+
+window.setTariffSmart = function (v) {
+  window.state.tariff = v;
+  window.state.projCacheKey = '';
+  window.syncAll();
+};
+
+window.setTempoColor = function (c) {
+  window.state.tempoColor = c;
+  window.state.projCacheKey = '';
+  window.syncAll();
+};
+
+window.toggleBatGridHC = function () {
+  window.state.batGridChargeHC = !window.state.batGridChargeHC;
+  window.state.projCacheKey = '';
+  window.syncAll();
+};
+
+window.toggleShedder = function () {
+  window.state.shedderOn = !window.state.shedderOn;
+  window.state.projCacheKey = '';
+  window.syncAll();
+};
+
+window.toggleV2h = function () {
+  window.state.v2hOn = !window.state.v2hOn;
+  window.state.projCacheKey = '';
+  window.syncAll();
+};
+
+window.toggleWindow = function () {
+  window.state.windowOpen = !window.state.windowOpen;
+  window.state.projCacheKey = '';
+  window.syncAll();
+};
+
+window.takeShower = function () {
+  window.state.ecsTemp = Math.max(10, window.state.ecsTemp - 5);
+  window.syncAll();
+};
+
+window.toggleBackup = function () {
+  const s = window.state;
+  s.offGrid = !s.offGrid;
+  s.backupTripped = false;
+  s.inrushSec = s.offGrid ? 1.5 : 0;
+  window.syncAll();
+};
+
+window.toggleAGCP = function () {
+  const s = window.state;
+  if (s.linkyTripped) {
+    window.resetTrips();
+  } else {
+    s.agcpOn = !s.agcpOn;
+    if (s.agcpOn) s.inrushSec = 2.0;
+    window.syncAll();
+  }
+};
+
+window.toggleRcd = function (r) {
+  const x = window.state.rcds[r];
+  if (!x) return;
+  if (x.tripped) { x.tripped = false; x.on = true; }
+  else x.on = !x.on;
+  window.syncAll();
+};
+
+window.testRcd = function (r) {
+  const x = window.state.rcds[r];
+  if (!x) return;
+  x.tripped = true;
+  x.on = false;
+  window.syncAll();
+};
+
+window.toggleBrk = function (id) {
+  const b = window.state.breakers[id];
+  if (!b) return;
+  if (b.tripped) { b.tripped = false; b.on = true; }
+  else b.on = !b.on;
+  window.syncAll();
+};
+
+window.resetTrips = function () {
+  const s = window.state;
+  const wasTripped = s.linkyTripped || s.backupTripped || !s.agcpOn;
+  s.linkyTripped = false;
+  s.backupTripped = false;
+  s.agcpOn = true;
+  s.overloadSec = 0;
+  s.lastTripReason = '';
+  if (wasTripped) s.inrushSec = 2.0; // Pic de redémarrage à froid (Cold Load Pickup)
+  window.syncAll();
+};
+
+window.resetDaily = function () {
+  const s = window.state;
+  s.simDays = 0;
+  s.pelletKg = 0;
+  s.gasKwhLive = 0;
+  s.daily = { solarKwh: 0, loadKwh: 0, importKwh: 0, exportKwh: 0, gasKwh: 0, pelletKg: 0, elecCost: 0 };
+  s.monthly = { solarKwh: 0, loadKwh: 0, importKwh: 0, exportKwh: 0, gasKwh: 0, pelletKg: 0, elecCost: 0, days: 1 };
+  s.yearly = { solarKwh: 0, loadKwh: 0, importKwh: 0, exportKwh: 0, gasKwh: 0, pelletKg: 0, elecCost: 0, days: 1 };
+  window.syncAll();
+};
