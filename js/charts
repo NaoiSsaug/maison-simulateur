@@ -4,6 +4,10 @@
    avec zones Heures Creuses nuit/journée, et histogramme 12 mois tactile)
    ========================================================================== */
 
+/**
+ * Prépare un élément Canvas en tenant compte du ratio de pixels (Retina / mobile)
+ * avec des dimensions de secours si le conteneur est temporairement masqué.
+ */
 function prepareHiDpiCanvas(canvas, fallbackW, fallbackH) {
   const rect = canvas.getBoundingClientRect();
   const w = Math.max(220, Math.floor(rect.width || fallbackW));
@@ -11,33 +15,43 @@ function prepareHiDpiCanvas(canvas, fallbackW, fallbackH) {
   const dpr = Math.min(3, window.devicePixelRatio || 1);
   const targetW = Math.floor(w * dpr);
   const targetH = Math.floor(h * dpr);
+
   if (canvas.width !== targetW || canvas.height !== targetH) {
     canvas.width = targetW;
     canvas.height = targetH;
   }
+
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   return { ctx, w, h };
 }
 
+/**
+ * Dessine les bandes verticales vertes correspondant aux plages d'Heures Creuses
+ * actives (nuit et/ou après-midi selon la saison et le profil choisi).
+ */
 function drawHcBands(ctx, pad, pw, ph, xOf, showLabels) {
   const s = window.state;
   if (!s || (s.tariff !== 'hphc' && s.tariff !== 'tempo')) return;
   if (typeof window.getHcWindows !== 'function') return;
+
   const info = window.getHcWindows(s.dateStr);
-  if (!info || !info.windows) return;
+  if (!info || !Array.isArray(info.windows)) return;
 
   ctx.save();
   info.windows.forEach(win => {
     const x1 = xOf(win[0]);
     const x2 = xOf(win[1]);
-    ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
-    ctx.fillRect(x1, pad.t, Math.max(2, x2 - x1), ph);
-    if (showLabels && (x2 - x1) >= 22) {
+    const bandW = Math.max(2, x2 - x1);
+
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.13)';
+    ctx.fillRect(x1, pad.t, bandW, ph);
+
+    if (showLabels && bandW >= 22) {
       ctx.fillStyle = 'rgba(110, 231, 183, 0.9)';
       ctx.font = 'bold 9.5px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText('HC', (x1 + x2) / 2, pad.t + 11);
+      ctx.fillText('HC', x1 + bandW / 2, pad.t + 11);
     }
   });
   ctx.restore();
@@ -48,33 +62,37 @@ function drawHcBands(ctx, pad, pw, ph, xOf, showLabels) {
 window.drawMiniChart = function () {
   const s = window.state;
   if (!s || !s.miniChartOpen) return;
+
   const canvas = document.getElementById('mini-chart-canvas');
-  if (!canvas || !s.series24h || s.series24h.length < 2) return;
+  if (!canvas || !Array.isArray(s.series24h) || s.series24h.length < 2) return;
 
   try {
-    const { ctx, w, h } = prepareHiDpiCanvas(canvas, 680, 148);
+    const { ctx, w, h } = prepareHiDpiCanvas(canvas, 680, 152);
     ctx.clearRect(0, 0, w, h);
 
-    const pad = { l: 40, r: 14, t: 12, b: 22 };
+    const pad = { l: 40, r: 14, t: 16, b: 22 };
     const pw = w - pad.l - pad.r;
     const ph = h - pad.t - pad.b;
 
     let maxKw = Math.max(s.linkyKva * 1.05, 4);
     s.series24h.forEach(pt => {
-      maxKw = Math.max(maxKw, pt.solKw * 1.1, pt.loadKw * 1.1);
+      maxKw = Math.max(maxKw, pt.solKw * 1.12, pt.loadKw * 1.12);
     });
     maxKw = Math.ceil(maxKw / 2) * 2;
 
     const xOf = hr => pad.l + (hr / 24) * pw;
     const yOf = kw => pad.t + ph - (Math.max(0, kw) / maxKw) * ph;
 
+    // Bandes Heures Creuses (nuit et journée)
     drawHcBands(ctx, pad, pw, ph, xOf, true);
 
+    // Grille horizontale & graduations kW
     ctx.strokeStyle = 'rgba(148,163,184,0.16)';
     ctx.lineWidth = 1;
     ctx.fillStyle = '#94a3b8';
     ctx.font = '10px monospace';
     ctx.textAlign = 'right';
+
     for (let i = 0; i <= 4; i++) {
       const kw = (maxKw / 4) * i;
       const y = yOf(kw);
@@ -85,22 +103,25 @@ window.drawMiniChart = function () {
       ctx.fillText(`${kw.toFixed(0)}kW`, pad.l - 5, y + 3);
     }
 
+    // Repères horaires axe X
     ctx.textAlign = 'center';
     [0, 6, 12, 18, 24].forEach(hr => {
-      const x = xOf(hr);
-      ctx.fillText(`${String(hr).padStart(2, '0')}h`, x, h - 6);
+      ctx.fillText(`${String(hr).padStart(2, '0')}h`, xOf(hr), h - 6);
     });
 
+    // Ligne pointillée du seuil abonnement Linky
     const yLim = yOf(s.linkyKva);
     ctx.save();
     ctx.strokeStyle = 'rgba(239,68,68,0.72)';
     ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(pad.l, yLim);
     ctx.lineTo(w - pad.r, yLim);
     ctx.stroke();
     ctx.restore();
 
+    // Aire + courbe Production Solaire (Cyan)
     ctx.beginPath();
     ctx.moveTo(xOf(0), yOf(0));
     s.series24h.forEach(pt => ctx.lineTo(xOf(pt.h), yOf(pt.solKw)));
@@ -118,6 +139,7 @@ window.drawMiniChart = function () {
     ctx.lineWidth = 2.2;
     ctx.stroke();
 
+    // Courbe Consommation Maison (Ambre)
     ctx.beginPath();
     s.series24h.forEach((pt, idx) => {
       if (idx === 0) ctx.moveTo(xOf(pt.h), yOf(pt.loadKw));
@@ -127,6 +149,7 @@ window.drawMiniChart = function () {
     ctx.lineWidth = 2.2;
     ctx.stroke();
 
+    // Curseur vertical de l'heure courante
     const curX = xOf(s.minutes / 60);
     ctx.strokeStyle = '#f8fafc';
     ctx.lineWidth = 1.5;
@@ -134,6 +157,14 @@ window.drawMiniChart = function () {
     ctx.moveTo(curX, pad.t);
     ctx.lineTo(curX, h - pad.b);
     ctx.stroke();
+
+    // Mini légende discrète en haut à droite
+    ctx.font = 'bold 9.5px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText('● Solaire', w - pad.r - 62, 11);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillText('● Conso', w - pad.r - 4, 11);
   } catch (err) {
     console.error('Erreur drawMiniChart:', err);
   }
@@ -160,10 +191,13 @@ window.drawBigChart = function () {
   }
 };
 
+/**
+ * Rendu détaillé des courbes sur 24 heures (Solaire, Conso, Linky, SOC, T° Int).
+ */
 function draw24hDetailChart(ctx, w, h) {
   const s = window.state;
   const data = s.series24h;
-  if (!data || data.length < 2) return;
+  if (!Array.isArray(data) || data.length < 2) return;
 
   const chkSol = document.getElementById('chk-c-sol');
   const chkLoad = document.getElementById('chk-c-load');
@@ -177,7 +211,7 @@ function draw24hDetailChart(ctx, w, h) {
   const showBat = !chkBat || chkBat.checked;
   const showTin = !chkTin || chkTin.checked;
 
-  const pad = { l: 54, r: 46, t: 22, b: 36 };
+  const pad = { l: 54, r: 46, t: 24, b: 36 };
   const pw = w - pad.l - pad.r;
   const ph = h - pad.t - pad.b;
 
@@ -200,8 +234,10 @@ function draw24hDetailChart(ctx, w, h) {
   const yPct = pct => pad.t + ph - (Math.max(0, Math.min(100, pct)) / 100) * ph;
   const yTin = tc => pad.t + ph - (Math.max(0, Math.min(55, tc)) / 55) * ph;
 
+  // Bandes Heures Creuses (nuit + journée)
   drawHcBands(ctx, pad, pw, ph, xOf, true);
 
+  // Grille horizontale & axe gauche (kW)
   ctx.font = '11px monospace';
   const steps = 6;
   for (let i = 0; i <= steps; i++) {
@@ -219,6 +255,7 @@ function draw24hDetailChart(ctx, w, h) {
     ctx.fillText(`${kw.toFixed(1)}kW`, pad.l - 6, y + 4);
   }
 
+  // Axe droit (% Batterie / °C)
   ctx.textAlign = 'left';
   for (let i = 0; i <= 5; i++) {
     const pct = i * 20;
@@ -227,6 +264,7 @@ function draw24hDetailChart(ctx, w, h) {
     ctx.fillText(`${pct}%`, w - pad.r + 6, y + 4);
   }
 
+  // Grille verticale & graduations horaires X
   ctx.textAlign = 'center';
   const hourStep = pw < 340 ? 4 : 2;
   for (let hr = 0; hr <= 24; hr += hourStep) {
@@ -241,6 +279,7 @@ function draw24hDetailChart(ctx, w, h) {
     ctx.fillText(`${String(hr).padStart(2, '0')}h`, x, h - 14);
   }
 
+  // Seuil abonnement Linky
   const yLim = yKw(s.linkyKva);
   ctx.save();
   ctx.strokeStyle = 'rgba(239,68,68,0.75)';
@@ -255,6 +294,7 @@ function draw24hDetailChart(ctx, w, h) {
   ctx.fillText(`Limite Linky ${s.linkyKva} kVA`, pad.l + 6, yLim - 5);
   ctx.restore();
 
+  // Solaire (aire + ligne)
   if (showSol) {
     ctx.beginPath();
     ctx.moveTo(xOf(0), yKw(0));
@@ -271,6 +311,7 @@ function draw24hDetailChart(ctx, w, h) {
     ctx.stroke();
   }
 
+  // Consommation maison
   if (showLoad) {
     ctx.beginPath();
     data.forEach((pt, i) => (i === 0 ? ctx.moveTo(xOf(pt.h), yKw(pt.loadKw)) : ctx.lineTo(xOf(pt.h), yKw(pt.loadKw))));
@@ -279,6 +320,7 @@ function draw24hDetailChart(ctx, w, h) {
     ctx.stroke();
   }
 
+  // Bilan Linky (+ import / − export)
   if (showLinky) {
     ctx.beginPath();
     data.forEach((pt, i) => (i === 0 ? ctx.moveTo(xOf(pt.h), yKw(pt.linkyKw)) : ctx.lineTo(xOf(pt.h), yKw(pt.linkyKw))));
@@ -287,6 +329,7 @@ function draw24hDetailChart(ctx, w, h) {
     ctx.stroke();
   }
 
+  // SOC Batterie Enphase (%)
   if (showBat && s.batteries > 0) {
     ctx.save();
     ctx.setLineDash([5, 4]);
@@ -298,6 +341,7 @@ function draw24hDetailChart(ctx, w, h) {
     ctx.restore();
   }
 
+  // Température intérieure (°C)
   if (showTin) {
     ctx.beginPath();
     data.forEach((pt, i) => (i === 0 ? ctx.moveTo(xOf(pt.h), yTin(pt.tin)) : ctx.lineTo(xOf(pt.h), yTin(pt.tin))));
@@ -306,6 +350,7 @@ function draw24hDetailChart(ctx, w, h) {
     ctx.stroke();
   }
 
+  // Curseur de l'heure courante
   const curX = xOf(s.minutes / 60);
   ctx.strokeStyle = 'rgba(248,250,252,0.75)';
   ctx.lineWidth = 1.5;
@@ -314,10 +359,11 @@ function draw24hDetailChart(ctx, w, h) {
   ctx.lineTo(curX, h - pad.b);
   ctx.stroke();
 
+  // Indicateur de survol souris / tactile
   if (s.hoverIdx >= 0 && s.hoverIdx < data.length) {
     const pt = data[s.hoverIdx];
     const hx = xOf(pt.h);
-    ctx.strokeStyle = 'rgba(56,189,248,0.8)';
+    ctx.strokeStyle = 'rgba(56,189,248,0.85)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(hx, pad.t);
@@ -339,12 +385,15 @@ function draw24hDetailChart(ctx, w, h) {
   }
 }
 
+/**
+ * Rendu de l'histogramme annuel 12 mois (Production solaire, Consommation, Import Linky).
+ */
 function drawAnnualBarChart(ctx, w, h) {
   const s = window.state;
-  const months = s.annualProj.months || [];
+  const months = (s.annualProj && s.annualProj.months) || [];
   if (months.length < 12) return;
 
-  const pad = { l: 58, r: 16, t: 24, b: 36 };
+  const pad = { l: 58, r: 16, t: 28, b: 36 };
   const pw = w - pad.l - pad.r;
   const ph = h - pad.t - pad.b;
 
@@ -356,6 +405,17 @@ function drawAnnualBarChart(ctx, w, h) {
 
   const yOf = val => pad.t + ph - (Math.max(0, val) / maxKwh) * ph;
 
+  // Légende intégrée en haut du graphique annuel
+  ctx.font = 'bold 10.5px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillText('■ Solaire (kWh)', pad.l, 15);
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillText('■ Conso (kWh)', pad.l + 106, 15);
+  ctx.fillStyle = '#ef4444';
+  ctx.fillText('■ Import Linky', pad.l + 206, 15);
+
+  // Grille horizontale
   ctx.font = '10.5px monospace';
   for (let i = 0; i <= 5; i++) {
     const v = (maxKwh / 5) * i;
@@ -388,8 +448,8 @@ function drawAnnualBarChart(ctx, w, h) {
       ctx.fillRect(cx + offsetX, y, barW, pad.t + ph - y);
     };
 
-    drawBar(-barW * 1.5 - 1, m.solarKwh, '#38bdf8');
-    drawBar(-barW * 0.5,     m.loadKwh,  '#f59e0b');
+    drawBar(-barW * 1.5 - 1, m.solarKwh,  '#38bdf8');
+    drawBar(-barW * 0.5,     m.loadKwh,   '#f59e0b');
     drawBar(barW * 0.5 + 1,  m.importKwh, '#ef4444');
 
     ctx.fillStyle = s.hoverIdx === i ? '#f8fafc' : '#cbd5e1';
@@ -403,7 +463,8 @@ function drawAnnualBarChart(ctx, w, h) {
 window.setupBigChartHover = function () {
   const canvas = document.getElementById('big-chart-canvas');
   const tip = document.getElementById('big-chart-tooltip');
-  if (!canvas || !tip) return;
+  if (!canvas || !tip || canvas.dataset.hoverBound === '1') return;
+  canvas.dataset.hoverBound = '1';
 
   function handlePointer(clientX) {
     const s = window.state;
@@ -411,10 +472,12 @@ window.setupBigChartHover = function () {
     const mx = clientX - rect.left;
 
     if (s.chartMode === 'year') {
-      const padL = 58, padR = 16;
-      const pw = rect.width - padL - padR;
+      const padL = 58;
+      const padR = 16;
+      const pw = Math.max(1, rect.width - padL - padR);
       const idx = Math.floor(((mx - padL) / pw) * 12);
-      if (idx >= 0 && idx < 12 && s.annualProj.months[idx]) {
+
+      if (idx >= 0 && idx < 12 && s.annualProj && s.annualProj.months[idx]) {
         s.hoverIdx = idx;
         const m = s.annualProj.months[idx];
         tip.classList.remove('hidden');
@@ -433,10 +496,12 @@ window.setupBigChartHover = function () {
         tip.classList.add('hidden');
       }
     } else {
-      const padL = 54, padR = 46;
-      const pw = rect.width - padL - padR;
+      const padL = 54;
+      const padR = 46;
+      const pw = Math.max(1, rect.width - padL - padR);
       const idx = Math.round(((mx - padL) / pw) * 24);
-      if (idx >= 0 && idx <= 24 && s.series24h[idx]) {
+
+      if (idx >= 0 && idx <= 24 && s.series24h && s.series24h[idx]) {
         s.hoverIdx = idx;
         const pt = s.series24h[idx];
         const isHc = typeof window.isHcHour === 'function' && window.isHcHour(pt.h * 60, s.dateStr);
