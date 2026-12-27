@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HéliHome V6.3 — Maison-Simulateur (Solaire, Smart Grid & Bi-Énergie)</title>
+  <title>HéliHome V6.4 — Maison-Simulateur (Solaire, HC Journée & Bi-Énergie)</title>
   <style>
     :root {
       color-scheme: dark;
@@ -448,7 +448,7 @@
 
     .mini-chart-body {
       padding: 8px 10px;
-      height: 164px;
+      height: 168px;
     }
 
     #mini-chart-canvas {
@@ -1011,9 +1011,9 @@
         <div class="brand-logo">☀️</div>
         <div>
           <div class="brand-title">
-            HéliHome V6.3 <span style="font-weight:500;color:var(--cyan);font-size:12px;">— Maison-Simulateur</span>
+            HéliHome V6.4 <span style="font-weight:500;color:var(--cyan);font-size:12px;">— Maison-Simulateur</span>
           </div>
-          <div class="brand-sub">SunPower · Enphase IQ 5P · Linky · Tempo & Délesteur · Multi-Chauffage & VMC DF</div>
+          <div class="brand-sub">SunPower · Enphase IQ 5P · Linky · HC Journée 2026 · Multi-Chauffage & VMC DF</div>
         </div>
       </div>
 
@@ -1066,6 +1066,7 @@
         <span class="ctrl-lbl">🎬 Scénario:</span>
         <select id="sel-scenario" onchange="applyScenario(this.value)">
           <option value="init_2026" selected>1er Janvier 2026 (00h00)</option>
+          <option value="hc_day_summer">☀️ HC Journée Été (13h–16h + Solaire)</option>
           <option value="tempo_red">🔴 Tempo Jour Rouge (Arbitrage + V2H)</option>
           <option value="hybrid_tempo">🔥 PAC + Relève Granulés (Tempo Rouge)</option>
           <option value="hybrid_pac_gas">♻ PAC Hybride + Relève Gaz (&lt; 2°C)</option>
@@ -1123,23 +1124,38 @@
             <rect y="438" width="960" height="37" fill="#091321" />
             <line x1="0" y1="438" x2="960" y2="438" stroke="#1e293b" stroke-width="2" />
 
-            <!-- Soleil & Nuages -->
-            <g id="svg-sun" transform="translate(480, 90)" opacity="0">
-              <circle r="34" fill="rgba(250,204,21,0.18)" />
-              <circle r="19" fill="#fde047" />
+            <!-- Soleil & Nuages (ciel dégagé au-dessus du toit) -->
+            <g id="svg-sun" transform="translate(480, 62)" opacity="0">
+              <circle r="36" fill="rgba(250,204,21,0.20)" />
+              <circle r="20" fill="#fde047" />
             </g>
-            <g id="svg-clouds" opacity="0.45" fill="rgba(148,163,184,0.22)">
-              <ellipse cx="195" cy="95" rx="48" ry="18" />
-              <ellipse cx="222" cy="86" rx="34" ry="15" />
-              <ellipse cx="675" cy="88" rx="56" ry="20" />
-              <ellipse cx="715" cy="79" rx="38" ry="16" />
+            <g id="svg-clouds" opacity="0.45" fill="rgba(148,163,184,0.24)">
+              <ellipse cx="265" cy="86" rx="48" ry="17" />
+              <ellipse cx="294" cy="77" rx="34" ry="14" />
+              <ellipse cx="595" cy="80" rx="54" ry="18" />
+              <ellipse cx="634" cy="72" rx="36" ry="14" />
             </g>
 
-            <!-- HUD Localisation & Météo -->
+            <!-- HUD Localisation & Météo (haut gauche) -->
             <g transform="translate(14, 14)">
-              <rect width="222" height="44" rx="8" fill="rgba(11,17,32,0.82)" stroke="#243247" />
+              <rect width="228" height="44" rx="8" fill="rgba(11,17,32,0.84)" stroke="#243247" />
               <text id="svg-city-lbl" x="10" y="18" fill="#94a3b8" font-family="monospace" font-size="10" font-weight="700">PONT-AUDEMER · 49.35°N</text>
-              <text id="svg-weather-lbl" x="10" y="35" fill="#38bdf8" font-family="monospace" font-size="11.5" font-weight="700">4.0°C · 🌙 Nuit · ☁ 45%</text>
+              <text id="svg-weather-lbl" x="10" y="35" fill="#38bdf8" font-family="monospace" font-size="11.2" font-weight="700">4.0°C · 🌙 Nuit · ☁ 45%</text>
+            </g>
+
+            <!-- Pill de contrôle SunPower déplacé en haut à droite (dégage le soleil) -->
+            <g transform="translate(670, 14)">
+              <rect width="276" height="44" rx="9" fill="rgba(11,17,32,0.88)" stroke="#38bdf8" stroke-width="1.2" />
+              <text id="svg-pv-title" x="11" y="18" fill="#cbd5e1" font-family="monospace" font-size="9.5" font-weight="700">SUNPOWER 4 × 430 Wc (Sud)</text>
+              <text id="svg-pv-w" x="11" y="35" fill="#38bdf8" font-family="monospace" font-size="12.5" font-weight="800">0 W</text>
+              <g class="svg-click" onclick="stepVal('panels', -1, 0, 40)" transform="translate(206, 9)">
+                <rect width="28" height="26" rx="6" fill="#1e293b" stroke="#475569" />
+                <text x="14" y="18" text-anchor="middle" fill="#f1f5f9" font-size="15" font-weight="800">−</text>
+              </g>
+              <g class="svg-click" onclick="stepVal('panels', 1, 0, 40)" transform="translate(240, 9)">
+                <rect width="28" height="26" rx="6" fill="#0284c7" stroke="#38bdf8" />
+                <text x="14" y="18" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="800">+</text>
+              </g>
             </g>
 
             <!-- Pylône ENEDIS -->
@@ -1202,23 +1218,8 @@
             <!-- STRUCTURE DE LA MAISON -->
             <g>
               <!-- Toit -->
-              <polygon points="228,220 490,94 752,220" fill="#1e293b" stroke="#334155" stroke-width="2.5" />
+              <polygon points="228,220 490,104 752,220" fill="#1e293b" stroke="#334155" stroke-width="2.5" />
               <g id="svg-panels-layer"></g>
-
-              <!-- Pill de contrôle SunPower sur le toit -->
-              <g transform="translate(352, 42)">
-                <rect width="276" height="44" rx="9" fill="rgba(11,17,32,0.88)" stroke="#38bdf8" stroke-width="1.2" />
-                <text id="svg-pv-title" x="12" y="18" fill="#cbd5e1" font-family="monospace" font-size="9.5" font-weight="700">SUNPOWER 4 × 430 Wc (Sud)</text>
-                <text id="svg-pv-w" x="12" y="35" fill="#38bdf8" font-family="monospace" font-size="13" font-weight="800">0 W</text>
-                <g class="svg-click" onclick="stepVal('panels', -1, 0, 40)" transform="translate(206, 9)">
-                  <rect width="28" height="26" rx="6" fill="#1e293b" stroke="#475569" />
-                  <text x="14" y="18" text-anchor="middle" fill="#f1f5f9" font-size="15" font-weight="800">−</text>
-                </g>
-                <g class="svg-click" onclick="stepVal('panels', 1, 0, 40)" transform="translate(240, 9)">
-                  <rect width="28" height="26" rx="6" fill="#0284c7" stroke="#38bdf8" />
-                  <text x="14" y="18" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="800">+</text>
-                </g>
-              </g>
 
               <!-- Murs principaux + teinte thermique -->
               <rect x="248" y="220" width="484" height="218" fill="#0f172a" stroke="#334155" stroke-width="2.5" />
@@ -1534,7 +1535,7 @@
             <span class="ctrl-lbl">Pilotage ECS</span>
             <select id="sel-ecs-pilot" onchange="state.ecsPilot=this.value; state.projCacheKey=''; syncAll();">
               <option value="manual" selected>Permanent (Thermostat)</option>
-              <option value="hc">Heures Creuses (22h–06h)</option>
+              <option value="hc">Heures Creuses (plages actives)</option>
               <option value="router">Routeur Surplus Solaire</option>
             </select>
           </div>
@@ -1585,7 +1586,7 @@
             <span style="font-size:11px;color:var(--text-muted);">Pilotage VE</span>
             <select id="sel-ev-pilot" onchange="state.evPilot=this.value; state.projCacheKey=''; syncAll();">
               <option value="manual" selected>Immédiat</option>
-              <option value="hc">Heures Creuses (22h–06h)</option>
+              <option value="hc">Heures Creuses (plages actives)</option>
               <option value="router">Surplus Solaire Auto</option>
             </select>
           </div>
@@ -1891,6 +1892,17 @@
               <option value="tempo">EDF Tempo (Bleu/Blanc/Rouge)</option>
             </select>
           </div>
+          <div id="box-hc-profile" class="hidden" style="display:flex;flex-direction:column;gap:5px;">
+            <div class="row">
+              <span class="ctrl-lbl">Plages HC</span>
+              <select id="sel-hc-profile" style="max-width:215px;" onchange="setHcProfile(this.value)">
+                <option value="seasonal" selected>Réforme 2026 (Été 13h–16h)</option>
+                <option value="split">Nuit + Journée (00h–05h &amp; 14h–17h)</option>
+                <option value="night">Nuit continue (22h–06h)</option>
+              </select>
+            </div>
+            <div id="lbl-hc-schedule" class="mono" style="font-size:10px;color:#cbd5e1;">Hiver (Nov–Mar) : 23h–07h</div>
+          </div>
           <div id="box-tempo-days" class="tempo-pills hidden">
             <button id="tbtn-blue" class="tempo-btn" onclick="setTempoColor('blue')">🔵 Bleu<br/><span style="font-size:9px;opacity:0.85;">0.13 / 0.16€</span></button>
             <button id="tbtn-white" class="tempo-btn" onclick="setTempoColor('white')">⚪ Blanc<br/><span style="font-size:9px;opacity:0.85;">0.14 / 0.18€</span></button>
@@ -1899,7 +1911,7 @@
           <div class="app-item">
             <div>
               <div style="font-weight:600;font-size:11.5px;">🔋 Arbitrage Batterie (HC → HP)</div>
-              <div style="font-size:10px;color:var(--text-muted);">Charge depuis Linky 22h–06h</div>
+              <div style="font-size:10px;color:var(--text-muted);">Charge depuis Linky en Heures Creuses</div>
             </div>
             <button id="btn-bat-hc" class="btn" style="padding:3px 9px;font-size:11px;" onclick="toggleBatGridHC()">OFF</button>
           </div>
@@ -1980,12 +1992,23 @@
     </aside>
   </main>
 
-  <!-- Chargement ordonné des modules JavaScript -->
-  <script src="js/config.js?v=6.31"></script>
-  <script src="js/state.js?v=6.31"></script>
-  <script src="js/physics.js?v=6.31"></script>
-  <script src="js/charts.js?v=6.31"></script>
-  <script src="js/ui.js?v=6.31"></script>
-  <script src="js/main.js?v=6.31"></script>
+  <!-- Chargement ordonné des modules JavaScript (V6.41 anti-cache mobile) -->
+  <script src="js/config.js?v=6.41"></script>
+  <script src="js/state.js?v=6.41"></script>
+  <script src="js/physics.js?v=6.41"></script>
+  <script src="js/charts.js?v=6.41"></script>
+  <script src="js/ui.js?v=6.41"></script>
+  <script src="js/main.js?v=6.41"></script>
+  <script>
+    // Redessin de sécurité après stabilisation du layout mobile
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        if (typeof window.drawMiniChart === 'function') window.drawMiniChart();
+        if (window.state && window.state.view === 'chart' && typeof window.drawBigChart === 'function') {
+          window.drawBigChart();
+        }
+      }, 150);
+    });
+  </script>
 </body>
 </html>
