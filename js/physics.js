@@ -57,34 +57,36 @@ window.calcSunAlt = function (cityKey, dateStr, mins) {
   const city = window.CONFIG.cities[cityKey] || window.CONFIG.cities.pont_audemer;
   const doy = window.getDayOfYear(dateStr);
   const latRad = (city.lat * Math.PI) / 180;
-  // Déclinaison solaire approximative (Cooper)
-window.computeMultiHeat = function (demandW, tExt, mins, annualMonthIdx, dateStrOverride) {
+  // Déclinaison solaire approximative (formule de Cooper)
+  const declRad = (23.44 * Math.sin(((2 * Math.PI) / 365) * (doy - 81)) * Math.PI) / 180;
+  // Midi solaire approximatif vers 13h00 (heure légale)
+  const solarHour = (mins / 60) - 13.0;
+  const haRad = (solarHour * 15 * Math.PI) / 180;
+  const sinAlt = Math.sin(latRad) * Math.sin(declRad)
+    + Math.cos(latRad) * Math.cos(declRad) * Math.cos(haRad);
+  return (Math.asin(Math.max(-1, Math.min(1, sinAlt))) * 180) / Math.PI;
+};
+
+/**
+ * Calcule la température extérieure automatique (°C) selon la ville,
+ * la saison et le cycle jour/nuit (minimum vers 05h, maximum vers 15h).
+ */
+window.calcAutoExt = function (cityKey, dateStr, mins) {
+  const city = window.CONFIG.cities[cityKey] || window.CONFIG.cities.pont_audemer;
+  const doy = window.getDayOfYear(dateStr);
+  const season = -Math.cos(((doy - 20) / 365) * 2 * Math.PI);
+  const meanT = (city.tWin + city.tSum) / 2 + ((city.tSum - city.tWin) / 2) * season;
+  const h = ((mins / 60) % 24 + 24) % 24;
+  const diurnal = -Math.cos(((h - 5) / 24) * 2 * Math.PI) * (city.swing / 2);
+  return Math.round((meanT + diurnal) * 10) / 10;
+};
+
+/**
+ * Retourne la consigne de chauffage effective (°C) selon le mode thermostat
+ * choisi (Confort constant, Éco Nuit 22h-06h, ou Éco Nuit & Travail 09h-17h).
+ */
+window.getEffectiveTargetTemp = function (mins) {
   const s = window.state;
-  const mainT = s.heatType;
-  const auxT = (s.heatAuxType && s.heatAuxType !== 'none' && s.heatAuxType !== mainT) ? s.heatAuxType : 'none';
-
-  // Cas mono-source (aucun appoint ou principal désactivé)
-  if (auxT === 'none') {
-    const r = window.calcHeatSourceContribution(mainT, demandW, tExt);
-    return {
-      ...r,
-      source: r.pTh > 0 ? 'main' : 'none',
-      activeTypes: r.pTh > 0 ? [mainT] : [],
-      copTxt: r.pTh > 0 ? r.label : '—'
-    };
-  }
-  if (mainT === 'off') {
-    const r = window.calcHeatSourceContribution(auxT, demandW, tExt);
-    return {
-      ...r,
-      source: r.pTh > 0 ? 'aux' : 'none',
-      activeTypes: r.pTh > 0 ? [auxT] : [],
-      copTxt: r.pTh > 0 ? `Relève ${r.label}` : '—'
-    };
-  }
-
-  // Calcul du ratio d'utilisation de l'appoint (0 = 100% principal, 1 = 100% relève, 0.5 = partage 50/50)
-  const hc = window.isHcHour(mins, dateStrOverride || s.dateStr);
   const h = ((mins / 60) % 24 + 24) % 24;
   if (s.thermoMode === 'eco_night') {
     const isEco = h >= 22 || h < 6;
@@ -186,7 +188,7 @@ window.calcHeatSourceContribution = function (type, pThReq, tExt) {
  * et le chauffage d'appoint / relève (heatAuxType) selon la règle choisie (heatAuxMode).
  * Gère aussi le mix mensuel réel Tempo lors des projections annuelles 12 mois.
  */
-window.computeMultiHeat = function (demandW, tExt, mins, annualMonthIdx) {
+window.computeMultiHeat = function (demandW, tExt, mins, annualMonthIdx, dateStrOverride) {
   const s = window.state;
   const mainT = s.heatType;
   const auxT = (s.heatAuxType && s.heatAuxType !== 'none' && s.heatAuxType !== mainT) ? s.heatAuxType : 'none';
@@ -212,7 +214,7 @@ window.computeMultiHeat = function (demandW, tExt, mins, annualMonthIdx) {
   }
 
   // Calcul du ratio d'utilisation de l'appoint (0 = 100% principal, 1 = 100% relève, 0.5 = partage 50/50)
-  const hc = window.isHcHour(mins);
+  const hc = window.isHcHour(mins, dateStrOverride || s.dateStr);
   const h = ((mins / 60) % 24 + 24) % 24;
   let auxShare = 0;
   let modeTag = '';
