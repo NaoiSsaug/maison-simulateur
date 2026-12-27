@@ -1,7 +1,7 @@
 /* ==========================================================================
    HéliHome V6.4 — Maison-Simulateur
-   Contrôleur d'interface : rendu SVG animé (soleil visible toute l'année,
-   flux par couleur/puissance), tableau NF C 15-100, panneau latéral & actions
+   Contrôleur d'interface : rendu SVG animé (flux par couleur/puissance),
+   soleil & ciel réalistes, tableau NF C 15-100, HC 2026 & panneau latéral
    ========================================================================== */
 
 function setElText(id, txt) {
@@ -50,26 +50,29 @@ window.renderHouseSvg = function () {
   try {
     const alt = L.sunAlt;
     const isDay = alt > 0;
-
-    // Ciel diurne réaliste dès le lever du soleil (y compris soleil bas en hiver)
-    let skyTop = '#050914', skyBot = '#0f172a';
-    if (alt > 22) {
-      skyTop = '#075985'; skyBot = '#0ea5e9';
-    } else if (alt > 8) {
-      skyTop = '#0c4a6e'; skyBot = '#2563eb';
-    } else if (alt > 0) {
-      skyTop = '#1e293b'; skyBot = '#b45309';
+    const overcast = s.clouds > 75;
+    let skyTop = '#050914';
+    let skyBot = '#0f172a';
+    if (alt > 20) {
+      skyTop = overcast ? '#1e3a5f' : '#0369a1';
+      skyBot = overcast ? '#475569' : '#0ea5e9';
+    } else if (alt > 6) {
+      skyTop = overcast ? '#1e3a5f' : '#0c4a6e';
+      skyBot = overcast ? '#475569' : '#0284c7';
+    } else if (isDay) {
+      skyTop = '#1e293b';
+      skyBot = overcast ? '#475569' : '#9a3412';
     }
     setAttr('sky-stop-1', 'stop-color', skyTop);
     setAttr('sky-stop-2', 'stop-color', skyBot);
 
-    // Trajectoire du soleil toujours bien visible au-dessus du toit même en plein hiver
     const sunGroup = document.getElementById('svg-sun');
     if (sunGroup) {
       if (isDay) {
-        const dayFrac = Math.max(0, Math.min(1, ((s.minutes / 60) - 6) / 13));
-        const sx = 140 + dayFrac * 680;
-        const sy = Math.max(26, 86 - (alt / 68) * 56);
+        // Trajectoire centrée vers 13h (heure légale) et maintenue au-dessus du faîtage du toit
+        const dayFrac = Math.max(0, Math.min(1, ((s.minutes / 60) - 6) / 14));
+        const sx = 110 + dayFrac * 740;
+        const sy = Math.max(28, 92 - (alt / 68) * 60);
         sunGroup.setAttribute('transform', `translate(${sx.toFixed(0)}, ${sy.toFixed(0)})`);
         sunGroup.setAttribute('opacity', Math.max(0.45, 1 - s.clouds / 145).toFixed(2));
       } else {
@@ -113,9 +116,14 @@ window.renderHouseSvg = function () {
 
     const orientTag = s.roofOrient === 'ew' ? 'Est-Ouest' : (s.roofOrient === 'flat' ? 'Plat' : 'Sud');
     setElText('svg-pv-title', `SUNPOWER ${s.panels} × 430 Wc (${orientTag})`);
-    const pvCutOff = isDay && s.panels > 0 && (!window.isEnergized() || !window.brkOk('b_solar'));
-    setElText('svg-pv-w', pvCutOff ? '0 W (Découplé)' : `${L.solarW} W`);
-    setAttr('svg-pv-w', 'fill', pvCutOff ? '#f87171' : '#38bdf8');
+    if (L.solarW === 0 && (L.solarPotentialW || 0) > 20) {
+      const cutReason = !window.isEnergized() ? 'Coupé · Linky' : (!window.brkOk('b_solar') ? 'Disj. PV OFF' : '0 W');
+      setElText('svg-pv-w', `0 W (${cutReason})`);
+      setAttr('svg-pv-w', 'fill', '#fbbf24');
+    } else {
+      setElText('svg-pv-w', `${L.solarW} W`);
+      setAttr('svg-pv-w', 'fill', '#38bdf8');
+    }
 
     // Compteur Linky
     const maxVa = s.linkyKva * 1000;
@@ -208,7 +216,7 @@ window.renderHouseSvg = function () {
     setElText('svg-hvac-txt', flags.length ? flags.join(' · ') : `HVAC: ${L.heatW + L.acW} W`);
     setAttr('svg-r1-line', 'opacity', s.houseType === 'etage' ? '1' : '0');
 
-    // Cuisine
+    // Cuisine : Plaques, Four, Frigo, Lave-vaisselle, Bouilloire
     const hobW = (L.brkW && L.brkW.b_hob) || 0;
     setAttr('n-hob-box', 'stroke', hobW > 0 ? '#ef4444' : '#334155');
     setElText('n-hob-w', `${s.hobRings} feu${s.hobRings > 1 ? 'x' : ''} · ${hobW} W`);
@@ -234,7 +242,7 @@ window.renderHouseSvg = function () {
     setAttr('n-kettle-box', 'stroke', ketW > 0 ? '#f59e0b' : '#334155');
     setElText('n-kettle-w', `${ketW} W`);
 
-    // Chauffage & Clim
+    // Chauffage (mono ou multi-sources avec flammes Gaz/Granulés dynamiques) & Clim
     const hOn = L.heatW > 0 || L.heatThW > 0;
     const actTypes = L.heatActiveTypes || [];
     const gasFire = hOn && (actTypes.includes('gas') || L.heatGasW > 0);
@@ -269,7 +277,7 @@ window.renderHouseSvg = function () {
     setAttr('plume-ac', 'opacity', L.acW > 0 ? '1' : '0');
     setElText('n-ac-w', `❄ ${L.acW} W`);
 
-    // Salon
+    // Salon : TV, PC, LED, Box/VMC
     const tvW = s.tv && window.isEnergized() && window.brkOk('b_multi') ? 120 : 0;
     const pcW = s.pc && window.isEnergized() && window.brkOk('b_multi') ? 250 : 0;
     const ledW = s.led && window.isEnergized() && window.brkOk('b_light') ? 120 : 0;
@@ -284,7 +292,7 @@ window.renderHouseSvg = function () {
     setElText('n-led-w', `${ledW} W`);
     setElText('n-base-w', `${baseW} W`);
 
-    // Buanderie
+    // Buanderie : Ballon ECS 200L, Lave-linge, Sèche-linge
     setAttr('n-ecs-box', 'stroke', L.ecsW > 0 ? '#f97316' : '#334155');
     setElText('n-ecs-t', `${Math.round(s.ecsTemp)}°C ${L.ecsW > 0 ? '🔥' : '✓'}`);
     setElText('n-ecs-w', `${L.ecsW} W`);
@@ -297,7 +305,7 @@ window.renderHouseSvg = function () {
     setAttr('n-dry-box', 'stroke', dryW > 0 ? '#f59e0b' : '#334155');
     setElText('n-dry-w', `${dryW} W`);
 
-    // Fenêtre + Volets roulants animés
+    // Fenêtre + Volets roulants animés + flux air chaud/froid
     setAttr('svg-win-rect', 'fill', s.windowOpen ? 'rgba(56,189,248,0.22)' : '#0f172a');
     setAttr('svg-win-rect', 'stroke', s.windowOpen ? '#38bdf8' : '#64748b');
 
@@ -315,7 +323,7 @@ window.renderHouseSvg = function () {
       });
     }
 
-    // Extérieur
+    // Extérieur : Borne VE / V2H, Piscine, Jacuzzi 38°C
     setAttr('n-ev-box', 'stroke', L.v2hW > 0 ? C.v2h : (evChgW > 0 ? C.import : '#334155'));
     if (L.v2hW > 0) {
       setElText('n-ev-w', `V2H −${L.v2hW}W`);
@@ -804,16 +812,7 @@ window.syncAll = function () {
   window.renderHouseSvg();
   window.renderSidebar();
   window.renderDinPanel();
-
-  if (typeof window.drawMiniChart === 'function') {
-    window.drawMiniChart();
-  } else {
-    const mb = document.getElementById('mini-chart-body');
-    if (mb && !mb.dataset.warned) {
-      mb.dataset.warned = '1';
-      mb.innerHTML = '<div style="padding:18px;text-align:center;color:#fbbf24;font-size:11.5px;">⚠ Fichier <b>js/charts.js</b> introuvable ou non chargé (vérifiez son nom exact dans le dossier <b>js/</b> sur GitHub).</div>';
-    }
-  }
+  if (typeof window.drawMiniChart === 'function') window.drawMiniChart();
   if (window.state.view === 'chart' && typeof window.drawBigChart === 'function') window.drawBigChart();
 };
 
