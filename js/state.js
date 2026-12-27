@@ -36,10 +36,10 @@ window.state = {
   batSoc: 50,
   linkyKva: 6,
   tariff: 'base',         // 'base' | 'hphc' | 'tempo'
-  hcProfile: 'seasonal',  // 'seasonal' (Réforme 2026-27) | 'split' (00h-05h & 14h-17h) | 'night' (22h-06h)
+  hcProfile: 'seasonal',  // 'seasonal' (Réforme 2026) | 'split' (00h-05h & 14h-17h) | 'night' (22h-06h)
   tempoColor: 'blue',     // 'blue' | 'white' | 'red'
   batGridChargeHC: false, // Arbitrage batterie Enphase en Heures Creuses
-  shedderOn: false,       // Délesteur automatique au seuil 88% Linky
+  shedderOn: false,       // Délesteur automatique au seuil de 88 % Linky
   shedActiveList: [],
   v2hOn: false,           // Voiture bidirectionnelle V2H (60 kWh, réserve 20%)
   evSoc: 70,
@@ -113,9 +113,9 @@ window.state = {
   inrushSec: 0,
 
   rcds: {
-    1: { name: 'Type A 63A — Spécialisés',     on: true, tripped: false },
+    1: { name: 'Type A 63A — Spécialisés',       on: true, tripped: false },
     2: { name: 'Type AC 63A — Thermique & Ext.', on: true, tripped: false },
-    3: { name: 'Type AC 40A — Cuisine & Vie',  on: true, tripped: false }
+    3: { name: 'Type AC 40A — Cuisine & Vie',    on: true, tripped: false }
   },
 
   breakers: {
@@ -165,6 +165,7 @@ window.state = {
   live: {
     sunAlt: 0,
     solarW: 0,
+    solarPotentialW: 0,   // Production potentielle si micro-onduleurs non découplés
     loadW: 0,
     batW: 0,
     gridW: 0,
@@ -181,8 +182,8 @@ window.state = {
     heatThW: 0,
     heatGasW: 0,
     heatPelletKgHr: 0,
-    heatActiveSource: 'none',
-    heatActiveTypes: [],
+    heatActiveSource: 'none', // 'none' | 'main' | 'aux' | 'both'
+    heatActiveTypes: [],      // Types actifs à l'instant t (ex: ['pac', 'pellet'])
     acW: 0,
     ecsW: 0,
     spaW: 0,
@@ -197,6 +198,7 @@ window.state = {
 window.applyScenario = function (id) {
   const s = window.state;
 
+  // Remise à zéro propre des défauts et charges ponctuelles
   s.linkyTripped = false;
   s.backupTripped = false;
   s.agcpOn = true;
